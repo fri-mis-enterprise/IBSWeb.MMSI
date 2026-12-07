@@ -18,7 +18,6 @@
     var subicPort = Model.Port.PortName.Trim().Equals("Subic", StringComparison.OrdinalIgnoreCase)
         || Model.Port.PortName.Trim().StartsWith("Subic ", StringComparison.OrdinalIgnoreCase);
     var sbmaOverride = Model.SbmaEnabled != subicPort;
-    var manualEntries = Model.ServiceEntries.Where(entry => entry.ManualTariffRate.HasValue || entry.ManualBafRate.HasValue).ToList();
     var captures = ViewBag.RateCaptures as List<ScheduleRateCaptureViewModel> ?? new List<ScheduleRateCaptureViewModel>();
     var revisionChanges = (ViewBag.RevisionChanges as List<MsapFieldChange> ?? new List<MsapFieldChange>())
         .GroupBy(c => c.Field, StringComparer.Ordinal)
@@ -34,7 +33,6 @@
     <partial name="_WorkflowProgress" model="(JobProgressViewModel)ViewBag.JobProgress" />
     <main class="modern-container ui-page schedule-main-workspace schedule-review-workspace" id="scheduleReview"
           data-schedule-id="@Model.VesselScheduleId"
-          data-adopt-url="@(ViewBag.CanAdoptTableRate == true ? Url.Action("AdoptTableRate") : "")"
           data-rate-url="@(canViewRates ? Url.Action("GetTariffRate") : "")" data-customer-id="@Model.CustomerId"
           data-terminal-id="@Model.TerminalId" data-planned-start="@Model.PlannedStart.ToString("yyyy-MM-ddTHH:mm")"
           data-vessel-type="@(Model.Vessel?.VesselType ?? Model.VesselType)"
@@ -226,13 +224,13 @@
                                                 else
                                                 {
                                                     <td class="schedule-review-rate-cell">
-                                                        <span class="@(entry.ManualTariffRate.HasValue ? "schedule-review-manual" : "")" data-review-rate="tariff" data-manual="@entry.ManualTariffRate.HasValue.ToString().ToLowerInvariant()">@(entry.ManualTariffRate.HasValue ? entry.ManualTariffRate.Value.ToString("N2") : "Checking table…")</span>
-                                                        <small class="ui-caption ui-muted" data-rate-source>@(entry.ManualTariffRate.HasValue ? (entry.ManualTariffRate.Value == 0 ? "Zero tariff" : "Saved manual rate") : "")</small>
+                                                        <span data-review-rate="tariff">Checking table…</span>
+                                                        <small class="ui-caption ui-muted" data-rate-source></small>
                                                         <partial name="_ScheduleRateCapture" model="captures.SingleOrDefault(item => item.EntryId == entry.VesselScheduleServiceEntryId && item.Kind == RateTableKind.Tariff)" />
                                                     </td>
                                                     <td class="schedule-review-rate-cell">
-                                                        <span class="@(entry.ManualBafRate.HasValue ? "schedule-review-manual" : "")" data-review-rate="baf" data-manual="@entry.ManualBafRate.HasValue.ToString().ToLowerInvariant()">@(entry.ManualBafRate.HasValue ? entry.ManualBafRate.Value.ToString("N2") : "Checking table…")</span>
-                                                        <small class="ui-caption ui-muted" data-rate-source>@(entry.ManualBafRate.HasValue ? (entry.ManualBafRate.Value == 0 ? "Zero BAF" : "Saved manual rate") : "")</small>
+                                                        <span data-review-rate="baf">Checking table…</span>
+                                                        <small class="ui-caption ui-muted" data-rate-source></small>
                                                         <partial name="_ScheduleRateCapture" model="captures.SingleOrDefault(item => item.EntryId == entry.VesselScheduleServiceEntryId && item.Kind == RateTableKind.BAF)" />
                                                     </td>
                                                 }
@@ -290,39 +288,8 @@
                 <div class="schedule-metrics-list">
                     <div class="schedule-metric-row"><span>Tugboats</span><strong>@tugs.Count</strong></div>
                     <div class="schedule-metric-row"><span>Expected services</span><strong>@Model.ServiceEntries.Count</strong></div>
-                    @if (canViewRates)
-                    {
-                        <div class="schedule-metric-row"><span>Manual tariff rates</span><strong>@Model.ServiceEntries.Count(entry => entry.ManualTariffRate.HasValue)</strong></div>
-                        <div class="schedule-metric-row"><span>Manual BAF rates</span><strong>@Model.ServiceEntries.Count(entry => entry.ManualBafRate.HasValue)</strong></div>
-                    }
                 </div>
             </section>
-            @if (canViewRates && manualEntries.Count > 0)
-            {
-                <section class="ui-panel ui-stack schedule-review-attention schedule-details-card-manual">
-                    <h2 class="ui-section-title">@(pending ? "Manual rates to review" : "Saved manual rates")</h2>
-                    @foreach (var entry in manualEntries)
-                    {
-                        <div class="schedule-manual-rate-item">
-                            <div class="ui-field">
-                                <strong class="ui-label">@(entry.Tugboat?.TugboatName ?? $"Tug #{entry.TugboatId}")</strong>
-                                <span class="ui-caption ui-muted">@(entry.Service?.ServiceName ?? $"Service #{entry.ServiceId}")</span>
-                            </div>
-                            <dl class="schedule-manual-rate-values">
-                                @if (entry.ManualTariffRate.HasValue)
-                                {
-                                    <div><dt>Tariff</dt><dd>@entry.ManualTariffRate.Value.ToString("N2")</dd></div>
-                                }
-                                @if (entry.ManualBafRate.HasValue)
-                                {
-                                    <div><dt>BAF</dt><dd>@entry.ManualBafRate.Value.ToString("N2")</dd></div>
-                                }
-                            </dl>
-                        </div>
-                    }
-                    <p class="ui-caption ui-muted">@(pending ? "Review manual amounts before approval." : "Saved manual amounts.")</p>
-                </section>
-            }
             <section class="ui-panel ui-stack schedule-details-card-customer">
                 <h2 class="ui-section-title">Customer details</h2>
                 <div class="schedule-details-customer-grid">

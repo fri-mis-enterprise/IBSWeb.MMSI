@@ -206,7 +206,10 @@ namespace Checks.MSAP
                     "The review summary must render before the final approval action.");
                 Check(reviewHtml.Contains("Customer &lt;A&gt;", StringComparison.Ordinal) && reviewHtml.Contains("Coordinate &lt;safely&gt;", StringComparison.Ordinal), "Review text was not encoded.");
                 Check(reviewHtml.Contains("Tug &lt;A&gt;", StringComparison.Ordinal) && reviewHtml.Contains("Docking &lt;review&gt;", StringComparison.Ordinal), "Review did not group the recorded service under its tug.");
-                Check(reviewHtml.Contains(">0.00</span>", StringComparison.Ordinal) && reviewHtml.Contains("29,000.00", StringComparison.Ordinal), "Review lost zero/manual rates.");
+                Check(reviewHtml.Contains("Checking table…", StringComparison.Ordinal)
+                    && !reviewHtml.Contains("Manual tariff rates", StringComparison.Ordinal)
+                    && !reviewHtml.Contains("Manual rates to review", StringComparison.Ordinal)
+                    && !reviewHtml.Contains("data-adopt-url", StringComparison.Ordinal), "Deprecated schedule manual-rate UI leaked onto review page.");
                 Check(reviewHtml.Contains("__RequestVerificationToken", StringComparison.Ordinal) && reviewHtml.Contains("name=\"reviewedAt\"", StringComparison.Ordinal), "Review is missing approval protections.");
                 Check(reviewHtml.Contains(reapproval ? "Reapprove schedule" : "Approve schedule", StringComparison.Ordinal), "Review action does not match revision state.");
                 Check(reviewHtml.Contains($"data-reapproval=\"{reapproval.ToString().ToLowerInvariant()}\"", StringComparison.Ordinal)

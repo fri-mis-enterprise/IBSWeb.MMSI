@@ -21,47 +21,13 @@
     overflow-wrap: anywhere;
 }
 
-.schedule-action-item,
-.schedule-delete-option {
+.schedule-action-item {
     padding-top: .75rem;
     border-top: 1px solid var(--outline-variant);
 }
 
 .schedule-action-cancel h3 {
     color: var(--error);
-}
-
-.schedule-delete-option {
-    font-size: .8rem;
-}
-
-.schedule-delete-option summary {
-    cursor: pointer;
-    color: var(--on-surface-variant);
-}
-
-/* Schedule approval dialog. */
-.schedule-confirm-review {
-    text-align: left;
-    font-size: .875rem;
-}
-
-.schedule-confirm-review dl {
-    display: grid;
-    grid-template-columns: minmax(120px, 1fr) 2fr;
-    gap: .4rem .75rem;
-}
-
-.schedule-confirm-review dt {
-    color: var(--on-surface-variant);
-}
-
-.schedule-confirm-review dd {
-    margin: 0;
-}
-
-.modern-swal-popup:has(.schedule-confirm-review) {
-    width: min(720px, calc(100vw - 2rem)) !important;
 }
 
 /* Shared workspace and progress placement. */
@@ -151,13 +117,6 @@
     -webkit-overflow-scrolling: touch;
 }
 
-.schedule-pending-notice {
-    color: #b45309;
-    font-size: .7rem;
-    font-weight: 500;
-    margin-top: .15rem;
-}
-
 .schedule-bottom-bar {
     border-top: 1px solid var(--outline-variant);
     flex-wrap: wrap;
@@ -203,46 +162,6 @@
     overflow-wrap: anywhere;
 }
 
-.schedule-manual-rate-item {
-    display: grid;
-    gap: var(--ui-space-3);
-}
-
-.schedule-manual-rate-item + .schedule-manual-rate-item {
-    padding-top: var(--ui-space-4);
-    border-top: 1px solid var(--outline-variant);
-}
-
-.schedule-manual-rate-values {
-    display: grid;
-    gap: var(--ui-space-2);
-    margin: 0;
-    padding: var(--ui-space-3);
-    border-radius: var(--ui-radius);
-    background: var(--surface-container-lowest, #fff);
-    font-size: var(--ui-text-body);
-}
-
-.schedule-manual-rate-values > div {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: baseline;
-    gap: var(--ui-space-3);
-}
-
-.schedule-manual-rate-values dt {
-    color: var(--on-surface-variant);
-    font-weight: var(--ui-weight-regular);
-}
-
-.schedule-manual-rate-values dd {
-    margin: 0;
-    text-align: right;
-    font-weight: var(--ui-weight-semibold);
-    font-variant-numeric: tabular-nums;
-    overflow-wrap: anywhere;
-}
-
 .schedule-metrics-list {
     display: flex;
     flex-direction: column;
@@ -271,43 +190,6 @@
     font-weight: var(--ui-weight-semibold);
     color: var(--on-surface, #111827);
     font-size: var(--ui-text-section);
-}
-
-.schedule-confirm-services {
-    margin-top: calc(var(--mnav-height, 0px) + 12px);
-    padding-top: .75rem;
-    border-top: 1px solid var(--outline-variant);
-}
-
-.schedule-confirm-table-wrapper {
-    overflow-x: auto;
-    margin-top: .5rem;
-}
-
-.schedule-confirm-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: .85rem;
-}
-
-.schedule-confirm-table th,
-.schedule-confirm-table td {
-    padding: .5rem .65rem;
-    text-align: left;
-    border-bottom: 1px solid var(--outline-variant);
-}
-
-.schedule-confirm-table th {
-    color: var(--on-surface-variant);
-    font-weight: 600;
-    font-size: .75rem;
-    background: var(--surface-container-low);
-}
-
-.schedule-confirm-guidance {
-    margin-top: .85rem;
-    font-size: .85rem;
-    color: var(--on-surface-variant);
 }
 
 .schedule-screen-layout [hidden] {
@@ -393,14 +275,6 @@
 
 .schedule-review-table [data-review-rate] {
     font-variant-numeric: tabular-nums;
-}
-
-.schedule-review-manual {
-    display: inline-block;
-    padding: var(--ui-space-1) var(--ui-space-2);
-    font-weight: var(--ui-weight-semibold);
-    border-radius: var(--ui-radius);
-    background: var(--surface-container);
 }
 
 .schedule-review-footer {
@@ -668,10 +542,6 @@
     }
 }
 
-.modern-swal-popup div:has(> .schedule-confirm-review) {
-    max-width: none;
-}
-
 .app-ui .schedule-details-header-actions {
     grid-column: 2;
     grid-row: 2;
@@ -806,64 +676,6 @@ a.schedule-revision-link:focus-visible {
     line-height: 1.4;
     background: rgba(255, 255, 255, 0.22);
     color: inherit;
-}
-
-.schedule-rate-save {
-    position: absolute;
-    top: var(--ui-space-3);
-    right: var(--ui-space-2);
-    display: inline-flex;
-    width: 2rem;
-    height: 2rem;
-    align-items: center;
-    justify-content: center;
-    padding: 0;
-    border: 0;
-    border-radius: var(--ui-radius-full);
-    background: transparent;
-    color: var(--primary);
-    cursor: pointer;
-    text-decoration: none;
-}
-
-.schedule-rate-save:hover {
-    background: var(--surface-container-high, #e5e7eb);
-    color: var(--primary);
-    text-decoration: none;
-}
-
-.schedule-rate-save:focus-visible {
-    outline: 2px solid currentColor;
-    outline-offset: 2px;
-}
-
-.schedule-rate-save:disabled {
-    opacity: .5;
-    cursor: wait;
-}
-
-.schedule-adopt-rate {
-    border: none;
-    background: transparent;
-    padding: 0;
-    margin: 0;
-    color: var(--primary, #0d6efd);
-    font-size: var(--ui-caption, 0.75rem);
-    font-weight: 600;
-    text-decoration: underline;
-    cursor: pointer;
-    vertical-align: baseline;
-    display: inline;
-}
-
-.schedule-adopt-rate:hover {
-    color: var(--primary-hover, #0b5ed7);
-    text-decoration: underline;
-}
-
-.schedule-adopt-rate:disabled {
-    opacity: .5;
-    cursor: wait;
 }
 
 .schedule-conflict-details {

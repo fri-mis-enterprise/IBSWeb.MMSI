@@ -55,6 +55,55 @@
 
     var agendaId = Model.SelectedDate.HasValue ? "dayAgenda" : "scheduleAgendaFallback";
     var useDayColumns = rangeDays <= 15;
+
+    var tugBookingsById = Model.Tugboats.ToDictionary(
+        t => t.TugboatId,
+        t => bookings.Where(s => assignments[s.VesselScheduleId].Contains(t.TugboatId)).OrderBy(s => s.PlannedStart).ToList());
+    var tugHasClashById = tugBookingsById.ToDictionary(
+        kv => kv.Key,
+        kv => kv.Value.Any(b => conflicts.Contains(b.VesselScheduleId)));
+
+    (List<int> Ids, VesselScheduleOpsMeta? Meta, List<string> Reasons, bool HasConflict, bool ShowConflictBetween,
+        bool IsNeedsTugs, bool IsPendingReview, bool IsMissingTickets, List<string> TugServiceParts,
+        string TimeText, bool IsContinued, bool RowHiddenByTriage) BuildRowDisplay(VesselSchedule schedule, VesselSchedule? prevSchedule, DateTime day)
+    {
+        var ids = assignments[schedule.VesselScheduleId];
+        var meta = Model.OpsMetaBySchedule.GetValueOrDefault(schedule.VesselScheduleId);
+        var reasons = Model.ConflictReasonsBySchedule.GetValueOrDefault(schedule.VesselScheduleId) ?? [];
+        var hasConflict = conflicts.Contains(schedule.VesselScheduleId) || (meta?.HasOverlap ?? false);
+        var prevHasConflict = prevSchedule != null && (conflicts.Contains(prevSchedule.VesselScheduleId) || (Model.OpsMetaBySchedule.GetValueOrDefault(prevSchedule.VesselScheduleId)?.HasOverlap ?? false));
+        var showConflictBetween = prevSchedule != null && prevHasConflict && hasConflict
+            && prevSchedule.PlannedStart < schedule.PlannedEnd && prevSchedule.PlannedEnd > schedule.PlannedStart;
+        var isNeedsTugs = schedule.Status != MsapConstants.VesselScheduleStatus.Cancelled && ids.Count < schedule.RequiredTugCount;
+        var isPendingReview = schedule.Status is not (MsapConstants.VesselScheduleStatus.Completed or MsapConstants.VesselScheduleStatus.Cancelled)
+            && (schedule.Status == MsapConstants.VesselScheduleStatus.Tentative || !schedule.CustomerOrderSlipId.HasValue || schedule.ApprovedRevision != schedule.Revision);
+        var isMissingTickets = meta?.HasMissingTickets ?? false;
+
+        var activeEntries = (schedule.ServiceEntries ?? []).Where(e => !e.CancelledAt.HasValue).ToList();
+        var tugServiceParts = ids.Select(id =>
+        {
+            var tugName = names.GetValueOrDefault(id, $"Tug #{id}");
+            var svcs = activeEntries.Where(e => e.TugboatId == id).Select(e => e.Service?.ServiceName ?? "Service").ToList();
+            return svcs.Count > 0 ? $"{tugName} ({string.Join(", ", svcs)})" : tugName;
+        }).ToList();
+
+        var sameDay = schedule.PlannedStart.Date == schedule.PlannedEnd.Date;
+        var timeText = sameDay
+            ? $"{schedule.PlannedStart:HH:mm}–{schedule.PlannedEnd:HH:mm}"
+            : $"{schedule.PlannedStart:d MMM HH:mm}–{schedule.PlannedEnd:d MMM HH:mm}";
+        var isContinued = schedule.PlannedStart.Date < day;
+
+        var rowHiddenByTriage = activeTriage switch
+        {
+            "overlaps" => !hasConflict,
+            "needs-tugs" => !isNeedsTugs,
+            "pending-review" => !isPendingReview,
+            "missing-tickets" => !isMissingTickets,
+            _ => false
+        };
+
+        return (ids, meta, reasons, hasConflict, showConflictBetween, isNeedsTugs, isPendingReview, isMissingTickets, tugServiceParts, timeText, isContinued, rowHiddenByTriage);
+    }
 }
 
 <div class="schedule-ops-board" data-active-triage="@activeTriage">
@@ -116,45 +165,11 @@
                                 @for (var idx = 0; idx < daySchedules.Count; idx++)
                                 {
                                     var schedule = daySchedules[idx];
-                                    var ids = assignments[schedule.VesselScheduleId];
-                                    var meta = Model.OpsMetaBySchedule.GetValueOrDefault(schedule.VesselScheduleId);
-                                    var reasons = Model.ConflictReasonsBySchedule.GetValueOrDefault(schedule.VesselScheduleId) ?? [];
-                                    var hasConflict = conflicts.Contains(schedule.VesselScheduleId) || (meta?.HasOverlap ?? false);
-                                    var prevSchedule = idx > 0 ? daySchedules[idx - 1] : null;
-                                    var prevHasConflict = prevSchedule != null && (conflicts.Contains(prevSchedule.VesselScheduleId) || (Model.OpsMetaBySchedule.GetValueOrDefault(prevSchedule.VesselScheduleId)?.HasOverlap ?? false));
-                                    var showConflictBetween = prevSchedule != null && prevHasConflict && hasConflict
-                                        && prevSchedule.PlannedStart < schedule.PlannedEnd && prevSchedule.PlannedEnd > schedule.PlannedStart;
-                                    var isNeedsTugs = schedule.Status != MsapConstants.VesselScheduleStatus.Cancelled && ids.Count < schedule.RequiredTugCount;
-                                    var isPendingReview = schedule.Status is not (MsapConstants.VesselScheduleStatus.Completed or MsapConstants.VesselScheduleStatus.Cancelled)
-                                        && (schedule.Status == MsapConstants.VesselScheduleStatus.Tentative || !schedule.CustomerOrderSlipId.HasValue || schedule.ApprovedRevision != schedule.Revision);
-                                    var isMissingTickets = meta?.HasMissingTickets ?? false;
+                                    var row = BuildRowDisplay(schedule, idx > 0 ? daySchedules[idx - 1] : null, d);
 
-                                    var activeEntries = (schedule.ServiceEntries ?? []).Where(e => !e.CancelledAt.HasValue).ToList();
-                                    var tugServiceParts = ids.Select(id =>
+                                    if (row.ShowConflictBetween)
                                     {
-                                        var tugName = names.GetValueOrDefault(id, $"Tug #{id}");
-                                        var svcs = activeEntries.Where(e => e.TugboatId == id).Select(e => e.Service?.ServiceName ?? "Service").ToList();
-                                        return svcs.Count > 0 ? $"{tugName} ({string.Join(", ", svcs)})" : tugName;
-                                    }).ToList();
-
-                                    var sameDay = schedule.PlannedStart.Date == schedule.PlannedEnd.Date;
-                                    var timeText = sameDay
-                                        ? $"{schedule.PlannedStart:HH:mm}–{schedule.PlannedEnd:HH:mm}"
-                                        : $"{schedule.PlannedStart:d MMM HH:mm}–{schedule.PlannedEnd:d MMM HH:mm}";
-                                    var isContinued = schedule.PlannedStart.Date < d;
-
-                                    var rowHiddenByTriage = activeTriage switch
-                                    {
-                                        "overlaps" => !hasConflict,
-                                        "needs-tugs" => !isNeedsTugs,
-                                        "pending-review" => !isPendingReview,
-                                        "missing-tickets" => !isMissingTickets,
-                                        _ => false
-                                    };
-
-                                    if (showConflictBetween)
-                                    {
-                                        <div class="schedule-conflict-divider" data-conflict-divider role="status" title="@(reasons.Count > 0 ? string.Join("; ", reasons) : "Schedule conflict")" hidden="@rowHiddenByTriage">
+                                        <div class="schedule-conflict-divider" data-conflict-divider role="status" title="@(row.Reasons.Count > 0 ? string.Join("; ", row.Reasons) : "Schedule conflict")" hidden="@row.RowHiddenByTriage">
                                             <span class="material-symbols-outlined" aria-hidden="true">warning</span>
                                             <span>Schedule Conflict</span>
                                         </div>
@@ -166,23 +181,23 @@
                                              data-schedule-row
                                              data-schedule-id="@schedule.VesselScheduleId"
                                              data-open-schedule-modal="@schedule.VesselScheduleId"
-                                             data-triage-overlap="@(hasConflict ? "true" : "false")"
-                                             data-triage-needs-tugs="@(isNeedsTugs ? "true" : "false")"
-                                             data-triage-pending-review="@(isPendingReview ? "true" : "false")"
-                                             data-triage-missing-tickets="@(isMissingTickets ? "true" : "false")"
+                                             data-triage-overlap="@(row.HasConflict ? "true" : "false")"
+                                             data-triage-needs-tugs="@(row.IsNeedsTugs ? "true" : "false")"
+                                             data-triage-pending-review="@(row.IsPendingReview ? "true" : "false")"
+                                             data-triage-missing-tickets="@(row.IsMissingTickets ? "true" : "false")"
                                              aria-label="Open details for @schedule.Vessel.VesselName VS-@schedule.VesselScheduleId"
-                                             hidden="@rowHiddenByTriage">
+                                             hidden="@row.RowHiddenByTriage">
                                         <div class="schedule-col-card-top">
                                             <span class="schedule-col-card-time">
-                                                <strong>@timeText</strong>
-                                                @if (isContinued)
+                                                <strong>@row.TimeText</strong>
+                                                @if (row.IsContinued)
                                                 {
                                                     <span class="schedule-cont-tag">cont.</span>
                                                 }
                                             </span>
-                                            @if (meta != null)
+                                            @if (row.Meta != null)
                                             {
-                                                <span class="modern-badge-sm @meta.StageBadgeClass">@meta.StageLabel</span>
+                                                <span class="modern-badge-sm @row.Meta.StageBadgeClass">@row.Meta.StageLabel</span>
                                             }
                                             else
                                             {
@@ -206,9 +221,9 @@
                                             <div class="schedule-row-customer">@(schedule.Customer?.CustomerName ?? "Customer pending")</div>
                                         </div>
 
-                                        <div class="schedule-col-card-tugs" title="@(tugServiceParts.Count > 0 ? string.Join(" · ", tugServiceParts) : "No tugboats assigned")">
-                                            <span class="schedule-tug-count @(isNeedsTugs ? "is-short" : "")">@ids.Count/@schedule.RequiredTugCount</span>
-                                            <span class="schedule-row-tug-text">@(tugServiceParts.Count > 0 ? string.Join(" · ", tugServiceParts) : "Unassigned")</span>
+                                        <div class="schedule-col-card-tugs" title="@(row.TugServiceParts.Count > 0 ? string.Join(" · ", row.TugServiceParts) : "No tugboats assigned")">
+                                            <span class="schedule-tug-count @(row.IsNeedsTugs ? "is-short" : "")">@row.Ids.Count/@schedule.RequiredTugCount</span>
+                                            <span class="schedule-row-tug-text">@(row.TugServiceParts.Count > 0 ? string.Join(" · ", row.TugServiceParts) : "Unassigned")</span>
                                         </div>
 
                                         <div class="schedule-col-card-footer">
@@ -216,9 +231,9 @@
                                                 @if (schedule.CustomerOrderSlip != null)
                                                 {
                                                     <a asp-controller="CustomerOrderSlip" asp-action="Details" asp-route-id="@schedule.CustomerOrderSlipId" class="schedule-event-cos">@schedule.CustomerOrderSlip.CustomerOrderSlipNumber</a>
-                                                    if (meta != null && meta.ActiveServiceCount > 0)
+                                                    if (row.Meta != null && row.Meta.ActiveServiceCount > 0)
                                                     {
-                                                        <span class="schedule-ticket-progress @(meta.HasMissingTickets ? "is-pending" : "")">@meta.LoggedTicketCount/@meta.ActiveServiceCount tix</span>
+                                                        <span class="schedule-ticket-progress @(row.Meta.HasMissingTickets ? "is-pending" : "")">@row.Meta.LoggedTicketCount/@row.Meta.ActiveServiceCount tix</span>
                                                     }
                                                 }
                                                 else
@@ -277,45 +292,11 @@
                                 @for (var idx = 0; idx < daySchedules.Count; idx++)
                                 {
                                     var schedule = daySchedules[idx];
-                                    var ids = assignments[schedule.VesselScheduleId];
-                                    var meta = Model.OpsMetaBySchedule.GetValueOrDefault(schedule.VesselScheduleId);
-                                    var reasons = Model.ConflictReasonsBySchedule.GetValueOrDefault(schedule.VesselScheduleId) ?? [];
-                                    var hasConflict = conflicts.Contains(schedule.VesselScheduleId) || (meta?.HasOverlap ?? false);
-                                    var prevSchedule = idx > 0 ? daySchedules[idx - 1] : null;
-                                    var prevHasConflict = prevSchedule != null && (conflicts.Contains(prevSchedule.VesselScheduleId) || (Model.OpsMetaBySchedule.GetValueOrDefault(prevSchedule.VesselScheduleId)?.HasOverlap ?? false));
-                                    var showConflictBetween = prevSchedule != null && prevHasConflict && hasConflict
-                                        && prevSchedule.PlannedStart < schedule.PlannedEnd && prevSchedule.PlannedEnd > schedule.PlannedStart;
-                                    var isNeedsTugs = schedule.Status != MsapConstants.VesselScheduleStatus.Cancelled && ids.Count < schedule.RequiredTugCount;
-                                    var isPendingReview = schedule.Status is not (MsapConstants.VesselScheduleStatus.Completed or MsapConstants.VesselScheduleStatus.Cancelled)
-                                        && (schedule.Status == MsapConstants.VesselScheduleStatus.Tentative || !schedule.CustomerOrderSlipId.HasValue || schedule.ApprovedRevision != schedule.Revision);
-                                    var isMissingTickets = meta?.HasMissingTickets ?? false;
+                                    var row = BuildRowDisplay(schedule, idx > 0 ? daySchedules[idx - 1] : null, d);
 
-                                    var activeEntries = (schedule.ServiceEntries ?? []).Where(e => !e.CancelledAt.HasValue).ToList();
-                                    var tugServiceParts = ids.Select(id =>
+                                    if (row.ShowConflictBetween)
                                     {
-                                        var tugName = names.GetValueOrDefault(id, $"Tug #{id}");
-                                        var svcs = activeEntries.Where(e => e.TugboatId == id).Select(e => e.Service?.ServiceName ?? "Service").ToList();
-                                        return svcs.Count > 0 ? $"{tugName} ({string.Join(", ", svcs)})" : tugName;
-                                    }).ToList();
-
-                                    var sameDay = schedule.PlannedStart.Date == schedule.PlannedEnd.Date;
-                                    var timeText = sameDay
-                                        ? $"{schedule.PlannedStart:HH:mm}–{schedule.PlannedEnd:HH:mm}"
-                                        : $"{schedule.PlannedStart:d MMM HH:mm}–{schedule.PlannedEnd:d MMM HH:mm}";
-                                    var isContinued = schedule.PlannedStart.Date < d;
-
-                                    var rowHiddenByTriage = activeTriage switch
-                                    {
-                                        "overlaps" => !hasConflict,
-                                        "needs-tugs" => !isNeedsTugs,
-                                        "pending-review" => !isPendingReview,
-                                        "missing-tickets" => !isMissingTickets,
-                                        _ => false
-                                    };
-
-                                    if (showConflictBetween)
-                                    {
-                                        <div class="schedule-conflict-divider" data-conflict-divider role="status" title="@(reasons.Count > 0 ? string.Join("; ", reasons) : "Schedule conflict")" hidden="@rowHiddenByTriage">
+                                        <div class="schedule-conflict-divider" data-conflict-divider role="status" title="@(row.Reasons.Count > 0 ? string.Join("; ", row.Reasons) : "Schedule conflict")" hidden="@row.RowHiddenByTriage">
                                             <span class="material-symbols-outlined" aria-hidden="true">warning</span>
                                             <span>Schedule Conflict</span>
                                         </div>
@@ -327,15 +308,15 @@
                                              data-schedule-row
                                              data-schedule-id="@schedule.VesselScheduleId"
                                              data-open-schedule-modal="@schedule.VesselScheduleId"
-                                             data-triage-overlap="@(hasConflict ? "true" : "false")"
-                                             data-triage-needs-tugs="@(isNeedsTugs ? "true" : "false")"
-                                             data-triage-pending-review="@(isPendingReview ? "true" : "false")"
-                                             data-triage-missing-tickets="@(isMissingTickets ? "true" : "false")"
+                                             data-triage-overlap="@(row.HasConflict ? "true" : "false")"
+                                             data-triage-needs-tugs="@(row.IsNeedsTugs ? "true" : "false")"
+                                             data-triage-pending-review="@(row.IsPendingReview ? "true" : "false")"
+                                             data-triage-missing-tickets="@(row.IsMissingTickets ? "true" : "false")"
                                              aria-label="Open details for @schedule.Vessel.VesselName VS-@schedule.VesselScheduleId"
-                                             hidden="@rowHiddenByTriage">
+                                             hidden="@row.RowHiddenByTriage">
                                         <div class="schedule-row-time">
-                                            <strong>@timeText</strong>
-                                            @if (isContinued)
+                                            <strong>@row.TimeText</strong>
+                                            @if (row.IsContinued)
                                             {
                                                 <span class="schedule-cont-tag">cont.</span>
                                             }
@@ -358,17 +339,17 @@
                                         </div>
 
                                         <div class="schedule-row-ops">
-                                            <div class="schedule-row-tugs" title="@(tugServiceParts.Count > 0 ? string.Join(" · ", tugServiceParts) : "No tugboats assigned")">
-                                                <span class="schedule-tug-count @(isNeedsTugs ? "is-short" : "")">@ids.Count/@schedule.RequiredTugCount</span>
-                                                <span class="schedule-row-tug-text">@(tugServiceParts.Count > 0 ? string.Join(" · ", tugServiceParts) : "Unassigned")</span>
+                                            <div class="schedule-row-tugs" title="@(row.TugServiceParts.Count > 0 ? string.Join(" · ", row.TugServiceParts) : "No tugboats assigned")">
+                                                <span class="schedule-tug-count @(row.IsNeedsTugs ? "is-short" : "")">@row.Ids.Count/@schedule.RequiredTugCount</span>
+                                                <span class="schedule-row-tug-text">@(row.TugServiceParts.Count > 0 ? string.Join(" · ", row.TugServiceParts) : "Unassigned")</span>
                                             </div>
                                             <div class="schedule-row-cos">
                                                 @if (schedule.CustomerOrderSlip != null)
                                                 {
                                                     <a asp-controller="CustomerOrderSlip" asp-action="Details" asp-route-id="@schedule.CustomerOrderSlipId" class="schedule-event-cos">@schedule.CustomerOrderSlip.CustomerOrderSlipNumber</a>
-                                                    if (meta != null && meta.ActiveServiceCount > 0)
+                                                    if (row.Meta != null && row.Meta.ActiveServiceCount > 0)
                                                     {
-                                                        <span class="schedule-ticket-progress @(meta.HasMissingTickets ? "is-pending" : "")">@meta.LoggedTicketCount/@meta.ActiveServiceCount tix</span>
+                                                        <span class="schedule-ticket-progress @(row.Meta.HasMissingTickets ? "is-pending" : "")">@row.Meta.LoggedTicketCount/@row.Meta.ActiveServiceCount tix</span>
                                                     }
                                                 }
                                                 else
@@ -379,9 +360,9 @@
                                         </div>
 
                                         <div class="schedule-row-status">
-                                            @if (meta != null)
+                                            @if (row.Meta != null)
                                             {
-                                                <span class="modern-badge-sm @meta.StageBadgeClass">@meta.StageLabel</span>
+                                                <span class="modern-badge-sm @row.Meta.StageBadgeClass">@row.Meta.StageLabel</span>
                                             }
                                             else
                                             {
@@ -467,11 +448,8 @@
 
                             @foreach (var tug in group.Tugs)
                             {
-                                var tugBookings = bookings
-                                    .Where(s => assignments[s.VesselScheduleId].Contains(tug.TugboatId))
-                                    .OrderBy(s => s.PlannedStart)
-                                    .ToList();
-                                var hasTugClash = tugBookings.Any(b => conflicts.Contains(b.VesselScheduleId));
+                                var tugBookings = tugBookingsById[tug.TugboatId];
+                                var hasTugClash = tugHasClashById[tug.TugboatId];
 
                                 <div class="schedule-matrix-row @(hasTugClash ? "has-clash" : "")"
                                      data-calendar-tug
@@ -535,11 +513,8 @@
                 <div class="schedule-fleet-mobile-list @(useDayColumns ? "is-mobile-only" : "")">
                     @foreach (var tug in group.Tugs)
                     {
-                        var tugBookings = bookings
-                            .Where(s => assignments[s.VesselScheduleId].Contains(tug.TugboatId))
-                            .OrderBy(s => s.PlannedStart)
-                            .ToList();
-                        var hasTugClash = tugBookings.Any(b => conflicts.Contains(b.VesselScheduleId));
+                        var tugBookings = tugBookingsById[tug.TugboatId];
+                        var hasTugClash = tugHasClashById[tug.TugboatId];
 
                         <article class="schedule-fleet-card"
                                  data-calendar-tug

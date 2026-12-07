@@ -83,6 +83,8 @@ namespace IBS.Services.MSAP
             var vesselType = await ResolveScheduleVesselTypeAsync(schedule, ct);
             var result = new List<ScheduleRateCaptureViewModel>();
             DateOnly plannedDate = DateOnly.FromDateTime(schedule.PlannedStart);
+            var tariffCache = new Dictionary<int, TariffRate?>();
+            var bafCache = new Dictionary<int, BafRate?>();
             foreach (VesselScheduleServiceEntry entry in schedule.ServiceEntries.Where(entry => !entry.CancelledAt.HasValue))
             {
                 if (serviceNumbers.TryGetValue(entry.ServiceId, out var serviceNumber)
@@ -97,13 +99,21 @@ namespace IBS.Services.MSAP
                     bool eligible;
                     if (kind == RateTableKind.Tariff)
                     {
-                        TariffRate? rate = await _work.TariffTable.GetApplicableRateAsync(schedule.CustomerId.GetValueOrDefault(), schedule.TerminalId, entry.ServiceId, plannedDate, ct, vesselType);
+                        if (!tariffCache.TryGetValue(entry.ServiceId, out var rate))
+                        {
+                            rate = await _work.TariffTable.GetApplicableRateAsync(schedule.CustomerId.GetValueOrDefault(), schedule.TerminalId, entry.ServiceId, plannedDate, ct, vesselType);
+                            tariffCache[entry.ServiceId] = rate;
+                        }
                         tableRate = rate?.Dispatch;
                         eligible = rate == null || rate.Dispatch == amount;
                     }
                     else
                     {
-                        BafRate? rate = await _work.BafTable.GetApplicableRateAsync(schedule.CustomerId.GetValueOrDefault(), schedule.TerminalId, entry.ServiceId, plannedDate, ct);
+                        if (!bafCache.TryGetValue(entry.ServiceId, out var rate))
+                        {
+                            rate = await _work.BafTable.GetApplicableRateAsync(schedule.CustomerId.GetValueOrDefault(), schedule.TerminalId, entry.ServiceId, plannedDate, ct);
+                            bafCache[entry.ServiceId] = rate;
+                        }
                         tableRate = rate?.Amount;
                         eligible = !ScheduledTicketCharges.HasValidBafCoverage(rate, plannedDate) || rate!.Amount == amount;
                     }
@@ -288,7 +298,7 @@ namespace IBS.Services.MSAP
             }
             await _db.AcquireSharedAdvisoryXactLockAsync(MsapLockExtensions.RateTableActivation, ct);
             List<ScheduleRateCaptureViewModel> captures = await GetScheduleCapturesAsync(schedule, ct);
-            if (captures.Any(item => !item.PublishedUpdateId.HasValue))
+            if (captures.Any(item => item.Amount.HasValue && !item.PublishedUpdateId.HasValue))
             {
                 string current = Fingerprint(new { schedule.VesselScheduleId, schedule.Revision, schedule.EditedDate, schedule.CreatedDate,
                     captures = captures.Select(item => new { item.EntryId, item.Kind, item.PublishedUpdateId, item.CanCapture }),

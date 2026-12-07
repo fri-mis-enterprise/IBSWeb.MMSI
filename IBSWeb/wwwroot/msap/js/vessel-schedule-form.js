@@ -395,14 +395,6 @@
         }
     }
 
-    function getScheduleContext() {
-        return {
-            customerId: parseInt(customer?.value || '0', 10),
-            terminalId: parseInt(terminal?.value || '0', 10),
-            date: start?.value || ''
-        };
-    }
-
     function addServiceRow(tugId, targetContainer) {
         if (!serviceRowTemplate) return;
         const uniqueKey = 'srv_' + tugId + '_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
@@ -499,14 +491,6 @@
     function validateTime() {
         end.setCustomValidity(start.value && end.value && end.value <= start.value ? 'Planned end must be after planned start.' : '');
     }
-
-    $(customer).on('change', () => {
-        updateSummary();
-    });
-
-    $(terminal).on('change', () => {
-        updateSummary();
-    });
 
     start.addEventListener('input', () => {
         validateTime();

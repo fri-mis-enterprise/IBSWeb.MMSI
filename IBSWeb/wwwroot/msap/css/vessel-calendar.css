@@ -203,15 +203,6 @@
     opacity: .6;
 }
 
-.schedule-filter-cluster {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    gap: 6px;
-    flex: 1 1 150px;
-    min-width: 130px;
-}
-
 .schedule-toolbar-search {
     position: relative;
     display: flex;
@@ -328,13 +319,6 @@
     font-weight: 700;
     background: var(--primary);
     color: var(--on-primary);
-}
-
-.schedule-view-actions {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-left: auto;
 }
 
 .schedule-view-switch {
@@ -899,28 +883,6 @@
     flex-wrap: wrap;
 }
 
-.schedule-peek-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 30px;
-    height: 30px;
-    border: 1px solid var(--outline-variant);
-    border-radius: 6px;
-    background: var(--surface-container-lowest);
-    color: var(--on-surface-variant);
-    cursor: pointer;
-}
-
-.schedule-peek-btn:hover {
-    border-color: var(--primary);
-    color: var(--primary);
-}
-
-.schedule-peek-btn .material-symbols-outlined {
-    font-size: 17px;
-}
-
 .schedule-tug-count {
     padding: 1px 6px;
     border-radius: 999px;
@@ -981,110 +943,7 @@
     color: var(--on-surface-variant);
 }
 
-/* Quick-Glance Sidebar & Peek Content */
-.schedule-glance-body {
-    display: grid;
-    gap: 12px;
-}
-
-.schedule-glance-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-}
-
-.schedule-glance-header h2 {
-    margin: 0;
-    font-size: .95rem;
-    font-weight: 700;
-}
-
-.schedule-glance-kpis {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 6px;
-}
-
-.schedule-glance-kpi {
-    display: grid;
-    gap: 2px;
-    padding: 8px 10px;
-    border: 1px solid var(--outline-variant);
-    border-radius: 6px;
-    background: var(--surface-container-low);
-}
-
-.schedule-glance-kpi span {
-    font-size: .68rem;
-    color: var(--on-surface-variant);
-    font-weight: 600;
-}
-
-.schedule-glance-kpi strong {
-    font-size: 1.05rem;
-    font-weight: 700;
-}
-
-.schedule-glance-kpi.is-alert strong { color: #b91c1c; }
-.schedule-glance-kpi.is-warn strong { color: #b45309; }
-
-.schedule-glance-section {
-    display: grid;
-    gap: 6px;
-    padding-top: 8px;
-    border-top: 1px solid var(--outline-variant);
-}
-
-.schedule-glance-section h3 {
-    margin: 0;
-    font-size: .76rem;
-    font-weight: 700;
-    color: var(--on-surface);
-}
-
-.schedule-glance-chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 5px;
-}
-
-.schedule-tug-chip {
-    padding: 2px 7px;
-    border-radius: 999px;
-    font-size: .7rem;
-    font-weight: 600;
-    border: 1px solid var(--outline-variant);
-}
-
-.schedule-tug-chip.is-free {
-    background: color-mix(in srgb, #15803d 10%, var(--surface-container-lowest));
-    color: #15803d;
-    border-color: color-mix(in srgb, #15803d 30%, var(--outline-variant));
-}
-
-.schedule-tug-chip.is-busy {
-    background: var(--surface-container-low);
-    color: var(--on-surface);
-}
-
-.schedule-glance-back-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    border: 0;
-    background: transparent;
-    padding: 0;
-    color: var(--primary);
-    font-size: .76rem;
-    font-weight: 700;
-    cursor: pointer;
-}
-
-.schedule-glance-back-btn .material-symbols-outlined {
-    font-size: 16px;
-}
-
+/* Peek Content */
 .schedule-peek-header {
     display: flex;
     align-items: flex-start;
@@ -1700,16 +1559,7 @@ dialog::backdrop {
     flex-shrink: 0;
 }
 
-.schedule-cal-modal-controls {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 8px;
-}
-
 .schedule-cal-nav-group,
-.schedule-cal-mode-group,
 .schedule-cal-presets {
     display: flex;
     align-items: center;
@@ -2490,12 +2340,6 @@ dialog::backdrop {
         border-radius: 14px 14px 0 0;
     }
 
-    .schedule-filter-cluster {
-        flex: 1 1 100%;
-        width: 100%;
-        min-width: 0;
-    }
-
     .schedule-range-pill-group {
         flex: 1 1 auto;
         min-width: 0;
@@ -2510,12 +2354,6 @@ dialog::backdrop {
     .schedule-range-trigger-label {
         overflow: hidden;
         text-overflow: ellipsis;
-    }
-
-    .schedule-view-actions {
-        width: 100%;
-        justify-content: space-between;
-        margin-left: 0;
     }
 
     .schedule-compact-row {
@@ -2545,12 +2383,5 @@ dialog::backdrop {
     .schedule-row-ops {
         grid-column: 1 / -1;
         grid-row: 3;
-    }
-}
-
-@media (max-width: 480px) {
-    .schedule-view-label,
-    .schedule-glance-toggle-label {
-        display: none;
     }
 }

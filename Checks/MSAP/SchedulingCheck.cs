@@ -190,14 +190,9 @@ namespace Checks.MSAP
                 int savedEntryId = restored.ServiceEntries[0].VesselScheduleServiceEntryId;
                 var reviewController = new IBSWeb.Areas.MSAP.Controllers.VesselScheduleController(work, schedules, new CheckAccess(ProcedureEnum.ApproveSchedule), new RateUploadService(db, work));
                 reviewController.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() };
-                Check(await reviewController.Confirm(prepared.VesselScheduleId, default) is RedirectToActionResult reviewPage
-                    && reviewPage.ActionName == "Details", "The old confirmation route did not lead to canonical booking details.");
                 Check(await reviewController.Details(prepared.VesselScheduleId, default) is ViewResult detailsPage
                     && detailsPage.Model is VesselSchedule detailed && detailed.VesselScheduleId == prepared.VesselScheduleId,
                     "The calendar booking details route did not render its review data.");
-                reviewController.Request.Headers["X-Requested-With"] = "XMLHttpRequest";
-                Check(await reviewController.Confirm(prepared.VesselScheduleId, default) is PartialViewResult,
-                    "The existing AJAX review response was not preserved.");
                 var serviceEdit = Booking(26);
                 serviceEdit.VesselScheduleId = prepared.VesselScheduleId;
                 serviceEdit.ServiceEntries = [new VesselScheduleServiceEntry

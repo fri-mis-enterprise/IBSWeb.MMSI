@@ -70,13 +70,13 @@ async function scenario(confirmations, results) {
     for (const result of [{exists: true, tariffRate: 0, bafRate: 1}, {exists: false}, null]) {
         const tasks = [];
         const label = {textContent: ''};
-        const manualClasses = new Set();
-        const tableClasses = new Set();
-        const manual = {dataset: {manual: 'true', reviewRate: 'baf'}, textContent: '29,000.00',
-            parentElement: {classList: {toggle: (name, on) => on ? manualClasses.add(name) : manualClasses.delete(name)}, querySelector: () => label}};
-        const table = {dataset: {manual: 'false', reviewRate: 'tariff'},
-            parentElement: {classList: {toggle: (name, on) => on ? tableClasses.add(name) : tableClasses.delete(name)}, querySelector: () => label}};
-        const row = {dataset: {reviewService: '1'}, querySelectorAll: () => [table, manual]};
+        const tariffClasses = new Set();
+        const bafClasses = new Set();
+        const baf = {dataset: {reviewRate: 'baf'}, textContent: 'Checking table…',
+            parentElement: {classList: {toggle: (name, on) => on ? bafClasses.add(name) : bafClasses.delete(name)}, querySelector: () => label}};
+        const table = {dataset: {reviewRate: 'tariff'}, textContent: 'Checking table…',
+            parentElement: {classList: {toggle: (name, on) => on ? tariffClasses.add(name) : tariffClasses.delete(name)}, querySelector: () => label}};
+        const row = {dataset: {reviewService: '1'}, querySelectorAll: () => [table, baf]};
         const review = {
             dataset: {customerId: '1', terminalId: '2', plannedStart: '2026-10-16T08:00', rateUrl: '/rates'},
             querySelectorAll: () => ({forEach: callback => tasks.push(callback(row))})
@@ -86,10 +86,10 @@ async function scenario(confirmations, results) {
             fetch: async () => ({ok: result !== null, json: async () => result})
         });
         await Promise.all(tasks);
-        assert.equal(manual.textContent, '29,000.00', 'Table previews must not overwrite saved manual rates.');
         assert.equal(table.textContent, result === null ? 'Unavailable' : result.exists ? '0.00' : 'No table match');
-        assert.equal(manualClasses.has('schedule-review-attention'), true, 'Saved manual rates must be flagged for attention.');
-        assert.equal(tableClasses.has('schedule-review-attention'), false, 'Table-derived rates must not be flagged for attention.');
+        assert.equal(baf.textContent, result === null ? 'Unavailable' : result.exists ? '1.00' : 'No table match');
+        assert.equal(tariffClasses.has('schedule-review-attention'), false, 'Table-derived rates must not be flagged as manual overrides.');
+        assert.equal(bafClasses.has('schedule-review-attention'), false, 'Table-derived BAF rates must not be flagged as manual overrides.');
     }
 
     // IBS-166: Watering rows with data-watering="true" must not trigger table-rate lookups.

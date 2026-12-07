@@ -4,6 +4,17 @@ User-facing updates and improvements for the **MMSI Sales & Accounting Program (
 
 ---
 
+## [v0.1.5] - 2026-12-07
+
+### Changed
+- **Vessel Schedule Review Cleanup:** Removed deprecated schedule-level manual rate counters, review cards, and the unused **Adopt table rate** action from Schedule Details since rates are managed exclusively in the Rate Editor.
+
+### Fixed
+- **Vessel Schedule Revisions & Voided Tickets:** Voided Dispatch Tickets no longer block revising a schedule, and schedule revision history now displays the previous Customer, Vessel, Port, and Terminal names instead of raw IDs.
+- **Vessel Schedule Board Search, Conflicts & Navigation:** Moved cross-date board search into SQL for faster lookups, fixed the calendar range modal so overlap warnings stay accurate when port/terminal/status filters are active, synced required tugboat counts on multi-tug bookings, and kept the **Tugboats** tab active when clicking Previous, Next, or **Today**.
+
+---
+
 ## [v0.1.4] - 2026-12-05
 
 ### Changed

@@ -136,6 +136,12 @@ if (args.Contains("--accounting-gaps-only", StringComparer.Ordinal))
     return;
 }
 
+if (args.Contains("--schedule-audit-fixes-only", StringComparer.Ordinal))
+{
+    await Checks.MSAP.ScheduleAuditFixCheck.RunAsync();
+    return;
+}
+
 if (args.Contains("--schedule-rates-only", StringComparer.Ordinal))
 {
     await Checks.MSAP.ScheduleRateCheck.RunAsync();

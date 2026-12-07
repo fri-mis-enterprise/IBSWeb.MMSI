@@ -1,3 +1,4 @@
+@using IBS.Services.MSAP
 @model ScheduleRevisionViewModel
 @{
     var schedule = Model.Schedule;
@@ -14,18 +15,6 @@
         if (!hasBefore && hasAfter) return ("Added", "status-posted");
         if (hasBefore && !hasAfter) return ("Removed", "status-voided");
         return ("Updated", "status-tariff");
-    }
-
-    string? TimeDelta(string field, string? before, string? after)
-    {
-        if (field is not (nameof(VesselSchedule.PlannedStart) or nameof(VesselSchedule.PlannedEnd))) return null;
-        if (!DateTime.TryParse(before, out var b) || !DateTime.TryParse(after, out var a)) return null;
-        var diff = a - b;
-        if (diff == TimeSpan.Zero) return null;
-        var sign = diff < TimeSpan.Zero ? "-" : "+";
-        var abs = diff.Duration();
-        if (abs.Days > 0) return $"{sign}{abs.Days}d {abs.Hours}h {abs.Minutes}m";
-        return abs.Hours > 0 ? $"{sign}{abs.Hours}h {abs.Minutes}m" : $"{sign}{abs.Minutes}m";
     }
 }
 <link rel="stylesheet" href="~/msap/css/vessel-schedule.css" asp-append-version="true" />
@@ -190,7 +179,7 @@
                                         @foreach (var change in entry.Changes)
                                         {
                                             var kind = ChangeKind(change.Before, change.After);
-                                            var delta = TimeDelta(change.Field, change.Before, change.After);
+                                            var delta = VesselScheduleService.FormatScheduleTimeDelta(change.Field, change.Before, change.After);
                                             var isFocused = !string.IsNullOrWhiteSpace(Model.FocusedField)
                                                 && string.Equals(change.Field, Model.FocusedField, StringComparison.OrdinalIgnoreCase);
                                             <tr class="@(isFocused ? "ui-attention" : "") js-revision-row" data-field="@change.Field">

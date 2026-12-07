@@ -127,6 +127,18 @@
     // View tabs (Schedules | Tugboats)
     const tabs = [...workspace.querySelectorAll('[data-panel-tab]')];
     const filterViewInput = document.getElementById('filterViewInput');
+    function syncBoardLinkView(viewName) {
+        workspace.querySelectorAll('.schedule-cal-step, .schedule-today-btn, .schedule-reset-btn').forEach(link => {
+            const href = link.getAttribute('href');
+            if (!href) return;
+            try {
+                const url = new URL(href, window.location.origin);
+                if (viewName === 'calendar') url.searchParams.delete('view');
+                else url.searchParams.set('view', viewName);
+                link.setAttribute('href', url.pathname + url.search + url.hash);
+            } catch {}
+        });
+    }
     function selectTab(tab, updateUrl = true) {
         tabs.forEach(item => {
             const selected = item === tab;
@@ -144,6 +156,7 @@
             form.classList.remove('is-open');
             filtersToggle?.setAttribute('aria-expanded', 'false');
         }
+        syncBoardLinkView(viewName);
         if (updateUrl) syncUrlParam('view', viewName === 'calendar' ? '' : viewName);
     }
     const activeInitialTab = tabs.find(t => t.classList.contains('active'));

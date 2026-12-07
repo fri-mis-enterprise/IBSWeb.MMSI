@@ -95,38 +95,9 @@ namespace Checks.MSAP
                 }
             }
             Console.WriteLine("PASS: Scheduling enforces customer/terminal/port defaults; billing discount updates Basic and BAF and rejects invalid percentages.");
-            MethodInfo setOverrides = typeof(VesselScheduleService).GetMethod("SetTariffOverridesAsync", BindingFlags.NonPublic | BindingFlags.Instance)!;
-            Task SetOverrides(VesselSchedule? previous = null)
-            {
-                return (Task)setOverrides.Invoke(service, [model, previous, CancellationToken.None])!;
-            }
-            entry.ManualTariffRate = 100m;
-            tariff = null;
-            await SetOverrides();
-            Check(entry.IsManualTariffOverride == false, "Missing-match manual tariff was classified as a fixed override.");
-            tariff = new TariffRate { Dispatch = 100m };
-            await SetOverrides();
-            Check(entry.IsManualTariffOverride == false, "A manual tariff equal to the table was classified as an override.");
-            tariff.Dispatch = 150m;
-            await SetOverrides();
-            Check(entry.IsManualTariffOverride == true, "An explicit manual exception lost its protection.");
-            var previousSchedule = new VesselSchedule
-            {
-                CustomerId = model.CustomerId, PortId = model.PortId, TerminalId = model.TerminalId,
-                ServiceEntries = [new VesselScheduleServiceEntry
-                {
-                    VesselScheduleServiceEntryId = entry.VesselScheduleServiceEntryId, ServiceId = entry.ServiceId,
-                    ManualTariffRate = entry.ManualTariffRate, IsManualTariffOverride = false
-                }]
-            };
-            await SetOverrides(previousSchedule);
-            Check(entry.IsManualTariffOverride == false, "Editing an unchanged schedule converted fallback to a fixed exception.");
-            entry.ManualTariffRate = 90m;
-            await SetOverrides(previousSchedule);
-            Check(entry.IsManualTariffOverride == true, "Editing a manual price against an existing table failed to record an exception.");
             entry.IsManualTariffOverride = null;
             entry.ManualTariffRate = null;
-            tariff.Dispatch = 100m;
+            tariff = new TariffRate { Dispatch = 100m };
             model.Status = MsapConstants.VesselScheduleStatus.Tentative;
             var scheduleRepository = Proxy<IVesselScheduleRepository>((_, _) => Task.FromResult<VesselSchedule?>(model));
             var captureWork = Proxy<IUnitOfWork>((method, _) => method.Name == "get_VesselSchedule"

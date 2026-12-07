@@ -1,9 +1,4 @@
 (() => {
-    const links = document.querySelectorAll('[data-schedule-confirm="true"]');
-    if (links.length && new URLSearchParams(window.location.search).get('review') === 'true') {
-        window.location.replace(links[0].href);
-        return;
-    }
     const form = document.getElementById('confirmSchedule');
     let submitting = false;
     const escape = text => $('<div>').text(text).html();
@@ -102,37 +97,26 @@
                 const kind = cell.dataset.reviewRate;
                 const rate = kind === 'tariff' ? data.tariffRate : data.bafRate;
                 const found = data.exists && rate != null;
-                const manual = cell.dataset.manual === 'true';
-                const isSplitPackage = kind === 'tariff' && found && !manual && data.splitAcrossScheduleTickets === true;
-                const isWaiveBafMin = kind === 'baf' && found && !manual && data.waiveBafMinimumHours === true;
+                const isSplitPackage = kind === 'tariff' && found && data.splitAcrossScheduleTickets === true;
+                const isWaiveBafMin = kind === 'baf' && found && data.waiveBafMinimumHours === true;
                 const formattedRate = found ? Number(rate).toLocaleString('en-PH', {minimumFractionDigits: 2, maximumFractionDigits: 4}) : '';
                 const splitShare = isSplitPackage && activeServiceCount > 1
                     ? (Number(rate) / activeServiceCount).toLocaleString('en-PH', {minimumFractionDigits: 2, maximumFractionDigits: 2})
                     : formattedRate;
-                const cellVal = Number((cell.textContent || '').replace(/,/g, '').trim());
-                const isZero = manual && cellVal === 0;
-                const isZeroBaf = kind === 'baf' && isZero;
-                const isZeroTariff = kind === 'tariff' && isZero;
 
-                cell.parentElement.classList.toggle('schedule-review-attention', manual && !isZeroBaf);
-                cell.parentElement.classList.toggle('schedule-review-override', manual && found);
-                if (!manual) cell.textContent = found ? (isSplitPackage ? splitShare : formattedRate) : 'No table match';
+                cell.parentElement.classList.toggle('schedule-review-attention', false);
+                cell.parentElement.classList.toggle('schedule-review-override', false);
+                cell.textContent = found ? (isSplitPackage ? splitShare : formattedRate) : 'No table match';
                 const sourceEl = cell.parentElement.querySelector('[data-rate-source]');
                 const captureWrapper = cell.parentElement.querySelector('.schedule-rate-capture-wrapper');
                 const hasCaptureBadge = Boolean(captureWrapper && captureWrapper.textContent && captureWrapper.textContent.trim().length > 0);
-                sourceEl.textContent = manual
-                    ? isZeroBaf
-                        ? (found ? 'Zero BAF · table estimate: ' + formattedRate : 'Zero BAF')
-                        : isZeroTariff
-                            ? (found ? 'Zero tariff · table estimate: ' + formattedRate : 'Zero tariff')
-                            : (found ? 'Manual override · table estimate: ' + formattedRate : 'Manual rate · not saved to rate table')
-                    : found
-                        ? isSplitPackage
-                            ? `Special: ₱${formattedRate} package split across ${activeServiceCount} services`
-                            : isWaiveBafMin
-                                ? 'Table rate · exact hours (no 1-hr min)'
-                                : 'Table rate · planned date'
-                        : (hasCaptureBadge ? '' : 'Rate pending');
+                sourceEl.textContent = found
+                    ? isSplitPackage
+                        ? `Special: ₱${formattedRate} package split across ${activeServiceCount} services`
+                        : isWaiveBafMin
+                            ? 'Table rate · exact hours (no 1-hr min)'
+                            : 'Table rate · planned date'
+                    : (hasCaptureBadge ? '' : 'Rate pending');
 
                 if (isSplitPackage) {
                     specialConditions.add(`Per-call package (₱${formattedRate} split evenly across ${activeServiceCount} assigned services)`);
@@ -142,68 +126,13 @@
                     specialConditions.add('BAF uses exact fractional hours (no 1-hour minimum)');
                     renderSpecialNotice();
                 }
-
-                if (manual && found && review.dataset.adoptUrl && row.dataset.entryId) {
-                    let adoptBtn = cell.parentElement.querySelector('.schedule-adopt-rate');
-                    if (!adoptBtn) {
-                        adoptBtn = document.createElement('button');
-                        adoptBtn.type = 'button';
-                        adoptBtn.className = 'schedule-adopt-rate';
-                        adoptBtn.textContent = 'Adopt table rate';
-                        adoptBtn.title = `Adopt active table rate of ₱${formattedRate}`;
-                        adoptBtn.addEventListener('click', async e => {
-                            e.preventDefault();
-                            adoptBtn.disabled = true;
-                            try {
-                                const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value;
-                                const body = new URLSearchParams({
-                                    scheduleId: review.dataset.scheduleId,
-                                    entryId: row.dataset.entryId,
-                                    kind: kind === 'tariff' ? 'Tariff' : 'BAF'
-                                });
-                                const res = await fetch(review.dataset.adoptUrl, {
-                                    method: 'POST',
-                                    headers: { 'RequestVerificationToken': token, 'X-Requested-With': 'XMLHttpRequest' },
-                                    body
-                                });
-                                const result = await res.json();
-                                if (!res.ok || !result.success) throw new Error(result.message || 'Could not adopt table rate.');
-                                cell.textContent = result.newRate || formattedRate;
-                                cell.dataset.manual = 'false';
-                                cell.classList.remove('schedule-review-manual');
-                                cell.parentElement.classList.remove('schedule-review-attention', 'schedule-review-override');
-                                sourceEl.textContent = 'Table rate · planned date';
-                                cell.parentElement.querySelectorAll('.schedule-adopt-rate, .schedule-adopt-sep').forEach(el => el.remove());
-                                const adoptCaptureWrapper = cell.parentElement.querySelector('.schedule-rate-capture-wrapper');
-                                if (adoptCaptureWrapper) {
-                                    adoptCaptureWrapper.innerHTML = '';
-                                }
-                            } catch (err) {
-                                ModernAlert.error(err.message || 'Could not adopt table rate.');
-                                adoptBtn.disabled = false;
-                            }
-                        });
-                        const sep = document.createElement('span');
-                        sep.className = 'schedule-adopt-sep ui-caption ui-muted';
-                        sep.textContent = ' · ';
-                        sourceEl.after(sep, adoptBtn);
-                    }
-                }
             });
         } catch (_) {
             cells.forEach(cell => {
-                const kind = cell.dataset.reviewRate;
-                const manual = cell.dataset.manual === 'true';
-                const cellVal = Number((cell.textContent || '').replace(/,/g, '').trim());
-                const isZero = manual && cellVal === 0;
-                const isZeroBaf = kind === 'baf' && isZero;
-                const isZeroTariff = kind === 'tariff' && isZero;
-                cell.parentElement.classList.toggle('schedule-review-attention', manual && !isZeroBaf);
+                cell.parentElement.classList.toggle('schedule-review-attention', false);
                 cell.parentElement.classList.toggle('schedule-review-override', false);
-                if (!manual) cell.textContent = 'Unavailable';
-                cell.parentElement.querySelector('[data-rate-source]').textContent = manual
-                    ? isZeroBaf ? 'Zero BAF' : isZeroTariff ? 'Zero tariff' : 'Saved manual rate · table lookup unavailable'
-                    : 'Could not check table rate';
+                cell.textContent = 'Unavailable';
+                cell.parentElement.querySelector('[data-rate-source]').textContent = 'Could not check table rate';
             });
         }
     });
