@@ -151,8 +151,8 @@ namespace IBS.Services.MSAP
                     Sources = sources.OrderBy(pair => pair.Key).Select(pair => new { pair.Key, pair.Value.File, pair.Value.Rows })
                 }))));
                 var seenCodes = new HashSet<string>();
-                var seenBafAmounts = new Dictionary<(int CustomerId, int TerminalId, int ServiceId, DateOnly Date), (decimal Amount, decimal? FuelFactor)>();
-                var stagedRates = new List<(MasterFileImportCsv.Row Row, Customer Customer, Port Port, Terminal Terminal, Service Service, DateOnly Date, decimal Tariff, decimal Baf, string? VesselType, decimal? TariffFuelFactor, decimal? BafFuelFactor, bool WaiveBafMinimumHours)>();
+                var seenBafAmounts = new Dictionary<(int CustomerId, int TerminalId, int ServiceId, DateOnly Date), decimal>();
+                var stagedRates = new List<(MasterFileImportCsv.Row Row, Customer Customer, Port Port, Terminal Terminal, Service Service, DateOnly Date, decimal Tariff, decimal Baf, string? VesselType, bool WaiveBafMinimumHours)>();
                 foreach (string kind in MasterFileImportColumns.Kinds)
                 {
                     if (!sources.TryGetValue(kind, out var source))
@@ -196,20 +196,14 @@ namespace IBS.Services.MSAP
                                     decimal tariff = ReadAmount(row, "DISPATCH");
                                     decimal baf = ReadAmount(row, "BAF");
                                     var terminalKey = $"{terminalParts.Port}-{terminalParts.Terminal}";
-                                    decimal? tariffFuelFactor = row.Text("TARIFFFUELFACTOR").Length > 0
-                                        ? ReadOptionalFuelFactor(row, "TARIFFFUELFACTOR")
-                                        : GetLegacyTariffFuelFactor(customerCode, terminalKey, serviceCode);
-                                    decimal? bafFuelFactor = row.Text("BAFFUELFACTOR").Length > 0
-                                        ? ReadOptionalFuelFactor(row, "BAFFUELFACTOR")
-                                        : GetLegacyBafFuelFactor(customerCode, terminalKey, serviceCode);
                                     var waiveBafMinimumHours = IsLegacyWaiveBafMinimum(customerCode, terminalKey, serviceCode);
                                     var tariffValidationErrors = RateUploadService.ValidateRows([new RateUploadRowViewModel
                                     {
-                                        CustomerId = 1, PortId = 1, TerminalId = 1, ServiceId = 1, EffectiveDate = effectiveDate, Amount = tariff, VesselType = tariffVesselType, FuelFactorLiters = tariffFuelFactor
+                                        CustomerId = 1, PortId = 1, TerminalId = 1, ServiceId = 1, EffectiveDate = effectiveDate, Amount = tariff, VesselType = tariffVesselType
                                     }], RateTableKind.Tariff);
                                     var bafValidationErrors = RateUploadService.ValidateRows([new RateUploadRowViewModel
                                     {
-                                        CustomerId = 1, PortId = 1, TerminalId = 1, ServiceId = 1, EffectiveDate = effectiveDate, Amount = baf, FuelFactorLiters = bafFuelFactor
+                                        CustomerId = 1, PortId = 1, TerminalId = 1, ServiceId = 1, EffectiveDate = effectiveDate, Amount = baf
                                     }], RateTableKind.BAF);
                                     var errors = tariffValidationErrors.Concat(bafValidationErrors).ToList();
                                     if (errors.Count > 0)
@@ -217,11 +211,11 @@ namespace IBS.Services.MSAP
                                         throw new InvalidDataException(string.Join(" ", errors));
                                     }
                                     var bafKey = (rateCustomer.CustomerId, rateTerminal.TerminalId, rateService.ServiceId, effectiveDate);
-                                    if (seenBafAmounts.TryGetValue(bafKey, out var existingBaf) && (existingBaf.Amount != baf || existingBaf.FuelFactor != bafFuelFactor))
+                                    if (seenBafAmounts.TryGetValue(bafKey, out var existingBaf) && existingBaf != baf)
                                     {
-                                        throw new InvalidDataException("Conflicting BAF amounts or fuel factors for the same customer, terminal, service and date across vessel types.");
+                                        throw new InvalidDataException("Conflicting BAF amounts for the same customer, terminal, service and date across vessel types.");
                                     }
-                                    seenBafAmounts[bafKey] = (baf, bafFuelFactor);
+                                    seenBafAmounts[bafKey] = baf;
                                     var vesselTypeLabel = tariffVesselType ?? "ALL";
                                     item.Code = $"{customerCode}/{row.Text("TERMINAL")}/{serviceCode}/{effectiveDate:yyyy-MM-dd}/{vesselTypeLabel}";
                                     if (!seenCodes.Add("tariff|" + item.Code))
@@ -230,11 +224,9 @@ namespace IBS.Services.MSAP
                                     }
                                     item.Name = rateCustomer.CustomerName + " / " + rateService.ServiceName;
                                     item.Action = "Stage rates";
-                                    var tariffFuelNote = tariffFuelFactor.HasValue ? $", Fuel {tariffFuelFactor:N2} L" : "";
-                                    var bafFuelNote = bafFuelFactor.HasValue ? $" (Fuel {bafFuelFactor:N2} L)" : "";
                                     var waiveNote = waiveBafMinimumHours ? " · No 1-hr BAF min" : "";
-                                    item.Changes = $"Tariff {tariff:N4} ({MsapConstants.FormatTariffVesselType(tariffVesselType)}{tariffFuelNote}); final BAF {baf:N4}{bafFuelNote}{waiveNote}. Two independent drafts; live rates remain unchanged until approval.";
-                                    stagedRates.Add((row, rateCustomer, ratePort, rateTerminal, rateService, effectiveDate, tariff, baf, tariffVesselType, tariffFuelFactor, bafFuelFactor, waiveBafMinimumHours));
+                                    item.Changes = $"Tariff {tariff:N4} ({MsapConstants.FormatTariffVesselType(tariffVesselType)}); final BAF {baf:N4}{waiveNote}. Two independent drafts; live rates remain unchanged until approval.";
+                                    stagedRates.Add((row, rateCustomer, ratePort, rateTerminal, rateService, effectiveDate, tariff, baf, tariffVesselType, waiveBafMinimumHours));
                                     break;
                                 case "bankacct":
                                     item.Code = row.Required("CODE");
@@ -415,7 +407,7 @@ namespace IBS.Services.MSAP
                     {
                         RowNumber = index + 1, CustomerId = entry.Customer.CustomerId, PortId = entry.Port.PortId,
                         TerminalId = entry.Terminal.TerminalId, ServiceId = entry.Service.ServiceId,
-                        VesselType = entry.VesselType, FuelFactorLiters = entry.TariffFuelFactor,
+                        VesselType = entry.VesselType,
                         EffectiveDate = entry.Date, Amount = entry.Tariff
                     }).ToList();
                     var bafStageRows = stagedRates
@@ -427,7 +419,6 @@ namespace IBS.Services.MSAP
                             {
                                 RowNumber = index + 1, CustomerId = first.Customer.CustomerId, PortId = first.Port.PortId,
                                 TerminalId = first.Terminal.TerminalId, ServiceId = first.Service.ServiceId,
-                                FuelFactorLiters = first.BafFuelFactor,
                                 WaiveMinimumHours = first.WaiveBafMinimumHours,
                                 EffectiveDate = first.Date, Amount = first.Baf
                             };
@@ -473,22 +464,6 @@ namespace IBS.Services.MSAP
                 throw new InvalidDataException($"{column} must be a decimal amount; blank is not zero.");
             }
             return amount;
-        }
-
-        private static decimal? ReadOptionalFuelFactor(MasterFileImportCsv.Row row, string column)
-        {
-            var raw = row.Text(column);
-            if (raw.Length == 0)
-            {
-                return null;
-            }
-            if (!decimal.TryParse(raw, NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign,
-                CultureInfo.InvariantCulture, out var value)
-                || value < 0m || value > 100000m || decimal.Round(value, 2) != value)
-            {
-                throw new InvalidDataException($"{column} must be between 0 and 100,000 with at most two decimal places.");
-            }
-            return value > 0m ? value : null;
         }
 
         private static bool FlagOrExisting(MasterFileImportCsv.Row row, string column, bool? existing)
@@ -634,70 +609,11 @@ namespace IBS.Services.MSAP
             return Regex.Replace(property, "([a-z])([A-Z])", "$1 $2");
         }
 
-        // One-time legacy Go-Live migration defaults inferred from 2026 dispatch.csv + DOE weekly fuel schedule.
-        // Used only when raw legacy tariff.csv omits TARIFFFUELFACTOR / BAFFUELFACTOR; explicit CSV values (including 0) always win.
-        private static readonly Dictionary<(string Customer, string Terminal, string Service), decimal> LegacyTariffFuelFactorDefaults = new()
-        {
-            [("0052", "008-001", "001")] = 1225m, // Windbay @ Leyte / Vispet (3.5h x 350 L)
-            [("0052", "008-001", "002")] = 1225m,
-            [("0052", "011-001", "001")] = 875m,  // Windbay @ Gensan / Phoenix (2.5h x 350 L)
-            [("0052", "011-001", "002")] = 875m
-        };
-
-        private static readonly Dictionary<(string Customer, string Terminal, string Service), decimal> LegacyBafFuelFactorDefaults = new()
-        {
-            [("0007", "001-013", "001")] = 525m, [("0007", "001-013", "002")] = 525m,
-            [("0007", "003-003", "001")] = 350m, [("0007", "003-003", "002")] = 350m, [("0007", "003-003", "010")] = 350m,
-            [("0007", "004-001", "001")] = 350m, [("0007", "004-001", "002")] = 350m,
-            [("0007", "005-005", "001")] = 350m, [("0007", "005-005", "002")] = 350m,
-            [("0007", "007-001", "001")] = 350m, [("0007", "007-001", "002")] = 350m,
-            [("0007", "009-001", "001")] = 310m, [("0007", "009-001", "002")] = 310m,
-            [("0007", "009-002", "001")] = 310m, [("0007", "009-002", "002")] = 310m,
-            [("0007", "010-001", "001")] = 350m, [("0007", "010-001", "002")] = 350m,
-            [("0010", "005-010", "001")] = 350m, [("0010", "005-010", "002")] = 350m,
-            [("0016", "005-018", "001")] = 310m, [("0016", "005-018", "002")] = 310m,
-            [("0017", "001-002", "001")] = 350m, [("0017", "001-002", "002")] = 350m,
-            [("0018", "001-002", "001")] = 350m, [("0018", "001-002", "002")] = 350m,
-            [("0020", "005-010", "001")] = 350m, [("0020", "005-010", "002")] = 350m,
-            [("0023", "005-004", "001")] = 310m, [("0023", "005-004", "002")] = 310m,
-            [("0023", "005-009", "001")] = 310m, [("0023", "005-009", "002")] = 310m,
-            [("0024", "005-010", "001")] = 350m, [("0024", "005-010", "002")] = 350m,
-            [("0027", "005-007", "001")] = 350m,
-            [("0033", "005-011", "001")] = 310m, [("0033", "005-011", "002")] = 310m,
-            [("0033", "005-017", "001")] = 350m, [("0033", "005-017", "002")] = 350m,
-            [("0043", "005-003", "001")] = 310m, [("0043", "005-003", "002")] = 310m,
-            [("0043", "005-005", "001")] = 310m, [("0043", "005-005", "002")] = 310m,
-            [("0043", "005-009", "001")] = 310m, [("0043", "005-009", "002")] = 310m,
-            [("0046", "001-002", "001")] = 350m, [("0046", "001-002", "002")] = 350m,
-            [("0046", "001-003", "001")] = 350m, [("0046", "001-003", "002")] = 350m,
-            [("0047", "001-004", "001")] = 175m, [("0047", "001-004", "002")] = 175m, [("0047", "001-004", "004")] = 175m,
-            [("0047", "003-004", "001")] = 175m, [("0047", "003-004", "002")] = 175m,
-            [("0047", "005-015", "001")] = 175m, [("0047", "005-015", "002")] = 175m,
-            [("0051", "005-005", "001")] = 350m, [("0051", "005-005", "002")] = 350m,
-            [("0051", "005-006", "001")] = 350m, [("0051", "005-006", "002")] = 350m,
-            [("0052", "001-013", "001")] = 350m, [("0052", "001-013", "002")] = 350m,
-            [("0052", "004-001", "010")] = 16m,
-            [("0052", "005-008", "001")] = 310m, [("0052", "005-008", "002")] = 310m,
-            [("0052", "005-020", "001")] = 350m, [("0052", "005-020", "002")] = 350m,
-            [("0057", "001-003", "001")] = 350m, [("0057", "001-003", "002")] = 350m,
-            [("0059", "001-002", "001")] = 350m, [("0059", "001-002", "002")] = 350m
-        };
-
         private static readonly HashSet<(string Customer, string Terminal, string Service)> LegacyWaiveBafMinimumDefaults =
         [
             ("0059", "001-002", "001"), // Petrotrade @ Chevron (no 1-hour BAF floor)
             ("0059", "001-002", "002")
         ];
-
-        private static decimal? GetLegacyTariffFuelFactor(string customerCode, string terminalKey, string serviceCode)
-        {
-            return LegacyTariffFuelFactorDefaults.TryGetValue((customerCode, terminalKey, serviceCode), out var liters) ? liters : null;
-        }
-
-        private static decimal? GetLegacyBafFuelFactor(string customerCode, string terminalKey, string serviceCode)
-        {
-            return LegacyBafFuelFactorDefaults.TryGetValue((customerCode, terminalKey, serviceCode), out var liters) ? liters : null;
-        }
 
         private static bool IsLegacyWaiveBafMinimum(string customerCode, string terminalKey, string serviceCode)
         {

@@ -2,7 +2,6 @@
 @{
     ViewData["Title"] = "Rate updates";
     ViewData["IsFullWidth"] = true;
-    var fuelBanner = ViewData["FuelBanner"] as FuelBannerViewModel;
     var canUpload = ViewData["CanUpload"] is true;
     var currentPage = ViewData["Page"] is int p ? p : 1;
     var totalPages = ViewData["TotalPages"] is int tp ? tp : 1;
@@ -80,71 +79,6 @@
                 }
             </div>
         </section>
-
-        @if (fuelBanner != null)
-        {
-            var totalFuelRows = fuelBanner.RecentAdjustments.Count;
-            var draftCount = fuelBanner.RecentAdjustments.Count(a => !a.ApprovedAt.HasValue);
-            <details class="ui-panel rate-fuel-accordion" aria-label="Weekly fuel price updates">
-                <summary class="rate-fuel-accordion-summary">
-                    <div class="rate-fuel-accordion-left">
-                        <span class="material-symbols-outlined rate-fuel-chevron" aria-hidden="true">expand_more</span>
-                        <div>
-                            <div class="rate-fuel-accordion-title-row">
-                                <h2 class="ui-section-title mb-0">Weekly fuel price adjustments</h2>
-                                <span class="ui-caption ui-muted">(@totalFuelRows)</span>
-                                @if (draftCount > 0)
-                                {
-                                    <span class="modern-badge-sm status-tariff">@draftCount draft@(draftCount > 1 ? "s" : "")</span>
-                                }
-                            </div>
-                            <p class="ui-caption ui-muted mb-0">
-                                Running cumulative: <strong>₱@fuelBanner.CurrentCumulativePerLiter.ToString("N2")/L</strong> · @fuelBanner.OptedInRateCount opted-in rate(s)
-                                @if (fuelBanner.ShowTuesdayBanner)
-                                {
-                                    <span> · <strong>Due for week of @fuelBanner.DueTuesdayDate.ToString("dd MMM yyyy")</strong></span>
-                                }
-                            </p>
-                        </div>
-                    </div>
-                    @if (canUpload)
-                    {
-                        <button type="button" class="modern-btn-primary rate-fuel-enter-btn" data-bs-toggle="modal" data-bs-target="#fuelPriceModal">
-                            <span class="material-symbols-outlined" aria-hidden="true">local_gas_station</span> Enter Weekly Fuel Change
-                        </button>
-                    }
-                </summary>
-                <div class="rate-fuel-accordion-body">
-                    <div class="rate-table-scroll rate-fuel-table-scroll">
-                        <table class="modern-table ui-table">
-                            <thead><tr><th>Effective date</th><th class="text-end">Change (₱/L)</th><th class="text-end">Cumulative (₱/L)</th><th>Rates</th><th>Status</th><th>Remarks</th><th>Action</th></tr></thead>
-                            <tbody>
-                            @foreach (var adj in fuelBanner.RecentAdjustments)
-                            {
-                                <tr class="@(!adj.ApprovedAt.HasValue ? "ui-attention" : "")">
-                                    <td><strong>@adj.EffectiveDate.ToString("dd MMM yyyy")</strong></td>
-                                    <td class="text-end" style="font-variant-numeric: tabular-nums;">@(adj.PriceChangePerLiter > 0 ? "+" : "")@adj.PriceChangePerLiter.ToString("N2")</td>
-                                    <td class="text-end" style="font-variant-numeric: tabular-nums;">₱@adj.CumulativePerLiter.ToString("N2")</td>
-                                    <td>@adj.AffectedRowCount</td>
-                                    <td><span class="modern-badge-sm @(adj.ApprovedAt.HasValue ? "status-confirmed" : "status-tariff")">@adj.Status</span></td>
-                                    <td class="ui-caption ui-muted">@(adj.Remarks ?? "—")</td>
-                                    <td>
-                                        <a asp-action="FuelUpdate" asp-route-id="@adj.FuelPriceAdjustmentId" class="modern-btn-secondary">
-                                            @(adj.ApprovedAt.HasValue ? "View / Adjust" : "Review draft")
-                                        </a>
-                                    </td>
-                                </tr>
-                            }
-                            @if (totalFuelRows == 0)
-                            {
-                                <tr><td colspan="7" class="ui-caption ui-muted">No weekly fuel price adjustments recorded yet.</td></tr>
-                            }
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-            </details>
-        }
     </main>
 </div>
 
@@ -266,18 +200,12 @@
     </div>
 }
 
-@if (canUpload && fuelBanner != null)
-{
-    <partial name="_FuelPriceModal" model="fuelBanner" />
-}
-
 @section Scripts {
     @if (canUpload)
     {
         <script>
             (() => {
                 'use strict';
-                document.querySelector('.rate-fuel-enter-btn')?.addEventListener('click', e => e.stopPropagation());
                 const modalEl = document.getElementById('rateUploadWizardModal');
                 if (!modalEl) return;
 

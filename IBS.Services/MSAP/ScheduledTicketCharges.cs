@@ -370,8 +370,8 @@ namespace IBS.Services.MSAP
             {
                 return false;
             }
-            // Explicit 0.00 BAF rates without a fuel factor stay active across weeks without requiring Tuesday renewal.
-            if (bafRate.Amount == 0m && bafRate.FuelFactorLiters is not > 0m)
+            // Explicit 0.00 BAF rates stay active across weeks without requiring Tuesday renewal.
+            if (bafRate.Amount == 0m)
             {
                 return true;
             }

@@ -218,8 +218,6 @@ namespace IBS.Services.MSAP
                     TariffBaselineRateId = t.BaselineRateId,
                     TariffBaselineDate = t.BaselineDate,
                     TariffStoredAmount = t.StoredAmount,
-                    TariffFuelFactorLiters = t.FuelFactorLiters,
-                    TariffStoredFuelFactorLiters = t.StoredFuelFactorLiters,
                     TariffSplitAcrossScheduleTickets = t.SplitAcrossScheduleTickets,
                     BafEffectiveDate = bafCycleStart,
                     IsPendingTariff = t.Amount is not > 0,
@@ -231,12 +229,10 @@ namespace IBS.Services.MSAP
 
             void ApplyBafToItem(RateEditorCombinedRowViewModel item, RateUploadRowViewModel b)
             {
-                var isCurrentCycle = b.EffectiveDate >= bafCycleStart || (b.Amount == 0m && b.FuelFactorLiters is not > 0m);
+                var isCurrentCycle = b.EffectiveDate >= bafCycleStart || b.Amount == 0m;
                 item.BafBaselineDate = b.BaselineDate;
                 item.BafStoredAmount = b.StoredAmount;
                 item.BafBaselineRateId = b.BaselineRateId;
-                item.BafFuelFactorLiters = b.FuelFactorLiters;
-                item.BafStoredFuelFactorLiters = b.StoredFuelFactorLiters;
                 item.BafWaiveMinimumHours = b.WaiveMinimumHours;
                 if (isCurrentCycle)
                 {
@@ -407,8 +403,6 @@ namespace IBS.Services.MSAP
                     TerminalId = rate.TerminalId, TerminalCode = rate.Terminal.TerminalNumber, TerminalName = rate.Terminal.TerminalName,
                     ServiceId = rate.ServiceId, ServiceCode = rate.Service.ServiceNumber, ServiceName = rate.Service.ServiceName,
                     VesselType = rate.VesselType,
-                    FuelFactorLiters = rate.FuelFactorLiters,
-                    StoredFuelFactorLiters = rate.FuelFactorLiters,
                     SplitAcrossScheduleTickets = rate.SplitAcrossScheduleTickets,
                     EffectiveDate = rate.AsOfDate, Amount = rate.Dispatch, ExistingRateId = rate.TariffRateId, BaselineRateId = rate.TariffRateId,
                     BaselineDate = rate.AsOfDate, StoredAmount = rate.Dispatch, BaselineUpdatedAt = rate.UpdateDate ?? rate.CreatedDate,
@@ -425,8 +419,6 @@ namespace IBS.Services.MSAP
                     PortId = rate.PortId, PortCode = rate.Port.PortNumber, PortName = rate.Port.PortName,
                     TerminalId = rate.TerminalId, TerminalCode = rate.Terminal.TerminalNumber, TerminalName = rate.Terminal.TerminalName,
                     ServiceId = rate.ServiceId, ServiceCode = rate.Service.ServiceNumber, ServiceName = rate.Service.ServiceName,
-                    FuelFactorLiters = rate.FuelFactorLiters,
-                    StoredFuelFactorLiters = rate.FuelFactorLiters,
                     WaiveMinimumHours = rate.WaiveMinimumHours,
                     EffectiveDate = rate.AsOfDate, Amount = rate.Amount, ExistingRateId = rate.BafRateId, BaselineRateId = rate.BafRateId,
                     BaselineDate = rate.AsOfDate, StoredAmount = rate.Amount, BaselineUpdatedAt = rate.UpdateDate ?? rate.CreatedDate,
@@ -492,10 +484,6 @@ namespace IBS.Services.MSAP
                 if (!row.Amount.HasValue || row.Amount < 0 || row.Amount > 99999999999999.99m || decimal.Round(row.Amount.Value, 2) != row.Amount)
                 {
                     errors.Add($"Row {index + 1}: enter a nonnegative amount with at most two decimal places. Blank is not zero.");
-                }
-                if (row.FuelFactorLiters.HasValue && (row.FuelFactorLiters.Value < 0m || row.FuelFactorLiters.Value > 100000m || decimal.Round(row.FuelFactorLiters.Value, 2) != row.FuelFactorLiters.Value))
-                {
-                    errors.Add($"Row {index + 1}: fuel factor (L) must be between 0 and 100,000 with at most two decimal places.");
                 }
                 if (!MsapConstants.TryNormalizeTariffVesselType(row.VesselType, out var normalizedVesselType))
                 {
@@ -890,7 +878,6 @@ namespace IBS.Services.MSAP
                             CreatedBy = update.UploadedBy, CreatedDate = now
                         };
                     rate.Dispatch = row.Amount!.Value;
-                    rate.FuelFactorLiters = row.FuelFactorLiters is > 0m ? row.FuelFactorLiters : null;
                     rate.UpdateBy = actor.Name.Trim();
                     rate.UpdateDate = now;
                     rate.ApprovedBy = actor.Name.Trim();
@@ -916,7 +903,6 @@ namespace IBS.Services.MSAP
                         rate.WaiveMinimumHours = true;
                     }
                     rate.Amount = row.Amount!.Value;
-                    rate.FuelFactorLiters = row.FuelFactorLiters is > 0m ? row.FuelFactorLiters : null;
                     rate.UpdateBy = actor.Name.Trim();
                     rate.UpdateDate = now;
                     rate.ApprovedBy = actor.Name.Trim();
@@ -1164,7 +1150,7 @@ namespace IBS.Services.MSAP
                 kind == RateTableKind.Tariff ? MsapConstants.NormalizeTariffVesselType(row.VesselType) : null;
             var keys = rows.Select(row => (row.CustomerId, row.TerminalId, row.ServiceId, VesselType: RowVesselType(row))).ToHashSet();
 
-            List<(int CustomerId, int TerminalId, int ServiceId, string? VesselType, DateOnly EffectiveDate, int RateId, DateTime? UpdatedAt, decimal Amount, decimal? FuelFactorLiters)> rates;
+            List<(int CustomerId, int TerminalId, int ServiceId, string? VesselType, DateOnly EffectiveDate, int RateId, DateTime? UpdatedAt, decimal Amount)> rates;
             if (kind == RateTableKind.Tariff)
             {
                 var raw = await _db.MsapTariffRates.AsNoTracking()
@@ -1182,12 +1168,11 @@ namespace IBS.Services.MSAP
                         rate.AsOfDate,
                         RateId = rate.TariffRateId,
                         UpdatedAt = rate.UpdateDate ?? rate.CreatedDate,
-                        Amount = rate.Dispatch,
-                        rate.FuelFactorLiters
+                        Amount = rate.Dispatch
                     })
                     .ToListAsync(ct);
                 rates = raw.Where(r => keys.Contains((r.CustomerId, r.TerminalId, r.ServiceId, r.VesselType)))
-                    .Select(r => (r.CustomerId, r.TerminalId, r.ServiceId, r.VesselType, r.AsOfDate, r.RateId, r.UpdatedAt, r.Amount, r.FuelFactorLiters))
+                    .Select(r => (r.CustomerId, r.TerminalId, r.ServiceId, r.VesselType, r.AsOfDate, r.RateId, r.UpdatedAt, r.Amount))
                     .ToList();
             }
             else
@@ -1206,12 +1191,11 @@ namespace IBS.Services.MSAP
                         rate.AsOfDate,
                         RateId = rate.BafRateId,
                         UpdatedAt = rate.UpdateDate ?? rate.CreatedDate,
-                        Amount = rate.Amount,
-                        rate.FuelFactorLiters
+                        Amount = rate.Amount
                     })
                     .ToListAsync(ct);
                 rates = raw.Where(r => keys.Contains((r.CustomerId, r.TerminalId, r.ServiceId, (string?)null)))
-                    .Select(r => (r.CustomerId, r.TerminalId, r.ServiceId, (string?)null, r.AsOfDate, r.RateId, r.UpdatedAt, r.Amount, r.FuelFactorLiters))
+                    .Select(r => (r.CustomerId, r.TerminalId, r.ServiceId, (string?)null, r.AsOfDate, r.RateId, r.UpdatedAt, r.Amount))
                     .ToList();
             }
 
@@ -1228,14 +1212,13 @@ namespace IBS.Services.MSAP
                         rate.EffectiveDate,
                         rate.RateId,
                         rate.UpdatedAt,
-                        rate.Amount,
-                        rate.FuelFactorLiters
+                        rate.Amount
                     })
                     .FirstOrDefault();
                 int? existingId = baseline?.EffectiveDate == row.EffectiveDate ? baseline.RateId : null;
                 changed |= row.ExistingRateId != existingId || row.BaselineRateId != baseline?.RateId
                     || row.BaselineDate != baseline?.EffectiveDate || row.BaselineUpdatedAt != baseline?.UpdatedAt
-                    || row.StoredAmount != baseline?.Amount || row.StoredFuelFactorLiters != baseline?.FuelFactorLiters;
+                    || row.StoredAmount != baseline?.Amount;
                 if (apply)
                 {
                     row.ExistingRateId = existingId;
@@ -1243,7 +1226,6 @@ namespace IBS.Services.MSAP
                     row.BaselineDate = baseline?.EffectiveDate;
                     row.BaselineUpdatedAt = baseline?.UpdatedAt;
                     row.StoredAmount = baseline?.Amount;
-                    row.StoredFuelFactorLiters = baseline?.FuelFactorLiters;
                 }
             }
             return changed;

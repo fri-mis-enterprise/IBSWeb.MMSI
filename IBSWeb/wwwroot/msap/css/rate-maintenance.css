@@ -67,60 +67,6 @@
     overflow-x: auto;
 }
 
-.rate-fuel-accordion {
-    padding: 0 !important;
-}
-
-.rate-fuel-accordion-summary {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--ui-space-3);
-    padding: var(--ui-space-4);
-    cursor: pointer;
-    list-style: none;
-}
-
-.rate-fuel-accordion-summary::-webkit-details-marker {
-    display: none;
-}
-
-.rate-fuel-accordion-left {
-    display: flex;
-    align-items: center;
-    gap: var(--ui-space-2);
-    min-width: 0;
-}
-
-.rate-fuel-accordion-title-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.45rem;
-}
-
-.rate-fuel-chevron {
-    color: var(--on-surface-variant);
-    transition: transform 0.15s ease;
-    flex-shrink: 0;
-}
-
-.rate-fuel-accordion[open] .rate-fuel-chevron {
-    transform: rotate(180deg);
-}
-
-.rate-fuel-accordion-body {
-    padding: 0 var(--ui-space-4) var(--ui-space-4);
-    border-top: 1px solid var(--outline-variant);
-}
-
-.rate-fuel-table-scroll {
-    max-height: 22rem;
-    overflow-y: auto;
-    margin-top: var(--ui-space-3);
-}
-
 @media (max-width: 1000px) {
     .rate-exports { grid-template-columns: minmax(0, 1fr); }
 }
@@ -366,6 +312,12 @@
     white-space: nowrap;
 }
 
+.fuel-input-compact {
+    height: 2.1rem !important;
+    padding: 0.25rem 0.55rem !important;
+    font-size: 0.875rem !important;
+}
+
 .rate-editor-scroll { max-height: 62vh; overflow: auto; }
 .rate-editor-table { width: 100%; min-width: 48rem; }
 .rate-editor-combined-table { width: 100%; min-width: 54rem; }
@@ -375,7 +327,6 @@
 .rate-editor-table td:nth-child(2) { max-width: 11rem; white-space: normal !important; }
 .rate-editor-table input { min-width: 0; width: 100%; border-radius: var(--ui-radius); }
 .rate-editor-table input[aria-invalid="true"] { border-color: var(--error, #b3261e); }
-.rate-fuel-input { max-width: 6rem; }
 .rate-cell-primary { display: block; font-size: var(--ui-text-body); line-height: 1.3; color: var(--on-surface); }
 .rate-cell-sub { display: block; margin-top: 0.15rem; line-height: 1.3; }
 .rate-vessel-tag {
@@ -437,8 +388,7 @@
 
 .rate-combined-top {
     display: grid;
-    grid-template-columns: minmax(6.5rem, 1fr) minmax(4.2rem, 5rem);
-    gap: 0.35rem;
+    grid-template-columns: minmax(6.5rem, 1fr);
     align-items: center;
 }
 
@@ -518,176 +468,7 @@
 }
 
 
-/* Compact Laptop-First Weekly Fuel Price Review Screen */
-.fuel-review-page {
-    padding: 0.75rem 1rem 4.5rem;
-}
-.fuel-review-shell {
-    display: flex;
-    flex-direction: column;
-    gap: 0.65rem;
-    max-width: 100%;
-    min-width: 0;
-}
-.fuel-review-header {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem 1rem;
-}
-.fuel-review-title-group {
-    min-width: 0;
-}
-.fuel-review-title-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem;
-    margin-top: 0.15rem;
-}
-.fuel-review-title {
-    margin: 0;
-    font-size: 1.25rem;
-    font-weight: 700;
-    line-height: 1.2;
-}
-.fuel-review-header-actions {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-}
-.fuel-btn-compact {
-    min-height: 2.1rem !important;
-    padding: 0.3rem 0.8rem !important;
-    font-size: 0.85rem !important;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-}
-.fuel-btn-compact .material-symbols-outlined {
-    font-size: 1.05rem;
-}
-.fuel-control-bar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: 0.65rem 1rem;
-    padding: 0.65rem 0.9rem !important;
-}
-.fuel-control-fields {
-    display: flex;
-    flex-wrap: nowrap;
-    align-items: flex-end;
-    gap: 0.6rem;
-    flex: 1 1 32rem;
-    min-width: 0;
-}
-.fuel-control-field {
-    display: flex;
-    flex-direction: column;
-    gap: 0.2rem;
-    min-width: 0;
-}
-.fuel-control-field--remarks {
-    flex: 1 1 9rem;
-    min-width: 8rem;
-}
-.fuel-control-field--btn {
-    flex-shrink: 0;
-}
-.fuel-control-field--btn > button {
-    white-space: nowrap;
-}
-.fuel-input-compact {
-    height: 2.1rem !important;
-    padding: 0.25rem 0.55rem !important;
-    font-size: 0.875rem !important;
-}
-.fuel-input-num {
-    width: 7.5rem;
-    text-align: right;
-    font-variant-numeric: tabular-nums;
-}
-.fuel-kpi-chips {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem;
-}
-.fuel-kpi-chip {
-    display: flex;
-    flex-direction: column;
-    padding: 0.3rem 0.65rem;
-    border-radius: var(--ui-radius, 8px);
-    background: var(--surface-container-low, #f8fafc);
-    border: 1px solid var(--outline-variant, #e2e8f0);
-    min-width: 6.2rem;
-}
-.fuel-kpi-chip strong {
-    font-size: 0.92rem;
-    font-variant-numeric: tabular-nums;
-    line-height: 1.25;
-}
-.fuel-impact-strip {
-    padding: 0.55rem 0.85rem !important;
-    display: flex;
-    flex-direction: column;
-    gap: 0.4rem;
-    font-size: 0.85rem;
-}
-.fuel-impact-line {
-    display: flex;
-    align-items: flex-start;
-    gap: 0.5rem;
-}
-.fuel-impact-line .material-symbols-outlined {
-    font-size: 1.15rem;
-    color: var(--status-warning, #d97706);
-    flex-shrink: 0;
-    margin-top: 0.1rem;
-}
-.fuel-impact-details summary {
-    display: flex;
-    align-items: center;
-    gap: 0.45rem;
-    cursor: pointer;
-    list-style: none;
-}
-.fuel-impact-details summary .material-symbols-outlined {
-    font-size: 1.1rem;
-}
-.fuel-impact-table-wrap {
-    margin-top: 0.5rem;
-    max-height: 11rem;
-    overflow: auto;
-}
-.fuel-table-panel {
-    padding: 0.65rem 0.85rem !important;
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-    min-width: 0;
-}
-.fuel-table-toolbar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
-}
-.fuel-table-filters {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem;
-    flex: 1 1 20rem;
-}
-.fuel-table-filters input[type="search"] {
-    max-width: 18rem;
-    flex: 1 1 12rem;
-}
+/* Rate comparison pills and sticky footer */
 .fuel-kind-pills {
     display: inline-flex;
     border: 1px solid var(--outline-variant, #cbd5e1);
@@ -710,64 +491,6 @@
     background: var(--on-surface);
     color: var(--surface-container-lowest);
 }
-.fuel-table-scroll {
-    max-height: calc(100vh - 18.5rem);
-    min-height: 12rem;
-    overflow: auto;
-    border: 1px solid var(--outline-variant, #e2e8f0);
-    border-radius: var(--ui-radius, 8px);
-}
-.fuel-compact-table {
-    margin: 0;
-    font-size: 0.85rem;
-    width: 100%;
-}
-.fuel-compact-table thead {
-    position: sticky;
-    top: 0;
-    z-index: 2;
-    background: var(--surface-container, #f1f5f9);
-}
-.fuel-compact-table :is(th, td) {
-    padding: 0.35rem 0.55rem !important;
-    vertical-align: middle;
-}
-.fuel-row-sub {
-    display: block;
-    font-size: 0.75rem;
-    color: var(--on-surface-variant, #64748b);
-    line-height: 1.2;
-}
-.fuel-num {
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-}
-.fuel-delta-neg {
-    color: #15803d;
-    font-weight: 600;
-}
-.fuel-delta-pos {
-    color: #b45309;
-    font-weight: 600;
-}
-.fuel-rate-input {
-    width: 8.5rem;
-    height: 1.9rem !important;
-    padding: 0.15rem 0.45rem !important;
-    text-align: right;
-    font-size: 0.85rem !important;
-    font-variant-numeric: tabular-nums;
-    margin-left: auto;
-}
-.fuel-row-excluded {
-    opacity: 0.52;
-}
-.fuel-row-edited > td:first-child {
-    border-left: 3px solid var(--rate-change-color, #b77900);
-}
-.fuel-row-edited .fuel-rate-input {
-    background: var(--rate-change-bg, #fef9c3);
-}
 .fuel-sticky-footer {
     position: sticky;
     bottom: 0;
@@ -789,55 +512,6 @@
     gap: 0.5rem;
 }
 @media (max-width: 767px) {
-    .fuel-review-page {
-        padding: 0.5rem 0.5rem 5rem;
-    }
-    .fuel-review-header {
-        align-items: stretch;
-    }
-    .fuel-review-header-actions {
-        width: 100%;
-    }
-    .fuel-review-header-actions > :is(a, button) {
-        flex: 1 1 auto;
-        justify-content: center;
-    }
-    .fuel-table-scroll {
-        max-height: none;
-    }
-    .fuel-control-fields {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        flex: 1 1 100%;
-        width: 100%;
-    }
-    .fuel-control-field--remarks,
-    .fuel-control-field--btn {
-        grid-column: 1 / -1;
-    }
-    .fuel-control-field--btn > label {
-        display: none;
-    }
-    .fuel-control-field--btn > button,
-    .fuel-input-num {
-        width: 100%;
-        justify-content: center;
-    }
-    .fuel-kpi-chips {
-        display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-        width: 100%;
-    }
-    .fuel-kpi-chip {
-        min-width: 0;
-    }
-    .fuel-table-filters {
-        width: 100%;
-    }
-    .fuel-table-filters input[type="search"] {
-        max-width: none;
-        flex: 1 1 100%;
-    }
     .fuel-kind-pills {
         width: 100%;
     }
@@ -855,7 +529,6 @@
         justify-content: center;
     }
 }
-
 /* ==========================================================================
    Guided Step-by-Step Rate Wizards (Upload Excel & Add New Rates)
    ========================================================================== */

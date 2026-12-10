@@ -38,8 +38,6 @@ namespace IBS.Models.MSAP
 
         public decimal Dispatch { get; set; }
 
-        public decimal? FuelFactorLiters { get; set; }
-
         public bool SplitAcrossScheduleTickets { get; set; }
 
         public string? ApprovedBy { get; set; }

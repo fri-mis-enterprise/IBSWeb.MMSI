@@ -65,29 +65,12 @@
         ? 'No previous rate'
         : '₱' + Number(value).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 
-    const normalizeFuelFactor = raw => {
-        const trimmed = (raw ?? '').toString().trim();
-        if (!trimmed) return '';
-        return trimmed;
-    };
-
-    const parseFuelFactor = raw => {
-        const norm = normalizeFuelFactor(raw);
-        if (norm === '') return { valid: true, value: null };
-        if (!/^\d{1,6}(?:\.\d{1,2})?$/.test(norm)) return { valid: false, value: null };
-        const num = Number(norm);
-        if (num < 0 || num > 100000) return { valid: false, value: null };
-        return { valid: true, value: num > 0 ? norm : null };
-    };
-
     // Normalize single vs combined rows into uniform state objects.
     const rows = isCombined
         ? (model.combinedRows || []).map(row => ({
             ...row,
             tariffAmount: row.tariffAmountText ?? '',
-            tariffFuelFactor: row.tariffFuelFactorLiters != null ? String(row.tariffFuelFactorLiters) : '',
             bafAmount: row.bafAmountText ?? '',
-            bafFuelFactor: row.bafFuelFactorLiters != null ? String(row.bafFuelFactorLiters) : '',
             originalTariffAmount: row.tariffAmountText ?? '',
             originalTariffDate: row.tariffEffectiveDate,
             originalBafAmount: row.bafAmountText ?? '',
@@ -96,23 +79,14 @@
         : (model.rows || []).map(row => ({
             ...row,
             amount: row.amountText ?? '',
-            fuelFactor: row.fuelFactorLiters != null ? String(row.fuelFactorLiters) : '',
             originalAmount: row.amountText ?? '',
             originalDate: row.effectiveDate
         }));
 
     // Change detection helpers
-    const fuelChanged = (currentRaw, storedVal) => {
-        const parsed = parseFuelFactor(currentRaw);
-        const curNum = parsed.valid && parsed.value != null ? Number(parsed.value) : null;
-        const prevNum = storedVal != null && Number(storedVal) > 0 ? Number(storedVal) : null;
-        return curNum !== prevNum;
-    };
-
     const singleChanged = row => !row.existingRateId
         || row.effectiveDate !== row.baselineDate
-        || scaled(row.amount) !== scaled(row.storedAmountText ?? '')
-        || fuelChanged(row.fuelFactor, row.storedFuelFactorLiters);
+        || scaled(row.amount) !== scaled(row.storedAmountText ?? '');
 
     const singleIsNewDate = row => !row.baselineRateId || row.effectiveDate !== row.baselineDate;
 
@@ -121,8 +95,7 @@
         if (amt === '') return false;
         return !row.tariffExistingRateId
             || row.tariffEffectiveDate !== row.tariffBaselineDate
-            || scaled(amt) !== scaled(row.tariffStoredAmountText ?? '')
-            || fuelChanged(row.tariffFuelFactor, row.tariffStoredFuelFactorLiters);
+            || scaled(amt) !== scaled(row.tariffStoredAmountText ?? '');
     };
 
     const combinedBafChanged = row => {
@@ -130,8 +103,7 @@
         if (amt === '') return false;
         return !row.bafExistingRateId
             || row.bafEffectiveDate !== row.bafBaselineDate
-            || scaled(amt) !== scaled(row.bafStoredAmountText ?? '')
-            || fuelChanged(row.bafFuelFactor, row.bafStoredFuelFactorLiters);
+            || scaled(amt) !== scaled(row.bafStoredAmountText ?? '');
     };
 
     const rowChanged = row => isCombined
@@ -287,27 +259,7 @@
             }
         });
 
-        // Col 5: Fuel (L)
-        const fuelInput = document.createElement('input');
-        fuelInput.type = 'text';
-        fuelInput.inputMode = 'decimal';
-        fuelInput.autocomplete = 'off';
-        fuelInput.className = 'modern-input rate-fuel-input';
-        fuelInput.placeholder = 'Optional';
-        fuelInput.value = row.fuelFactor ?? '';
-        fuelInput.readOnly = !canEdit;
-        fuelInput.setAttribute('aria-label', `${row.customerName}, ${row.serviceName}: fuel factor liters`);
-        fuelInput.addEventListener('input', () => {
-            if (!canEdit) return;
-            row.fuelFactor = fuelInput.value.trim();
-            dirty = true;
-            syncSingleRowClasses(row, tr);
-            updateCountsOnly();
-        });
-        row.fuelInput = fuelInput;
-        addCell(tr, '').append(fuelInput);
-
-        // Col 6: Status
+        // Col 5: Status
         const action = addCell(tr, '');
         row.status = document.createElement('span');
         row.status.className = 'ui-caption';
@@ -338,15 +290,10 @@
         row.amountInput.classList.toggle('rate-cell-changed', row.storedAmountText != null && scaled(row.amount) !== scaled(row.storedAmountText));
         row.amountInput.classList.toggle('rate-cell-new', row.storedAmountText == null);
         row.discard.hidden = !canEdit || (!modified && !model.id);
-        const fuelValid = parseFuelFactor(row.fuelFactor).valid;
-        const valid = validDate(row.effectiveDate) && scaled(row.amount) !== null && fuelValid;
+        const valid = validDate(row.effectiveDate) && scaled(row.amount) !== null;
         row.dateInput.setAttribute('aria-invalid', String(!validDate(row.effectiveDate)));
         row.amountInput.setAttribute('aria-invalid', String(scaled(row.amount) === null));
-        if (row.fuelInput) {
-            row.fuelInput.setAttribute('aria-invalid', String(!fuelValid));
-            row.fuelInput.classList.toggle('rate-cell-changed', fuelChanged(row.fuelFactor, row.storedFuelFactorLiters));
-        }
-        row.status.textContent = !valid ? 'Check date / amount / fuel' : modified ? (isNewDate ? 'New dated rate' : 'Correction') : 'Unchanged';
+        row.status.textContent = !valid ? 'Check date / amount' : modified ? (isNewDate ? 'New dated rate' : 'Correction') : 'Unchanged';
     }
 
     function createCombinedRowElement(row) {
@@ -378,7 +325,7 @@
             serviceCell.append(note);
         }
 
-        // Col 3: Basic (Tariff) cell — compact 2-line layout (Amount + Fuel on top, Date + Prev below)
+        // Col 3: Basic (Tariff) cell — compact 2-line layout (Amount on top, Date + Prev below)
         const tariffCell = addCell(tr, '');
         const tariffTop = document.createElement('div');
         tariffTop.className = 'rate-combined-top';
@@ -393,18 +340,7 @@
         tAmt.readOnly = !canEdit;
         tAmt.setAttribute('aria-label', `${row.customerName}, ${row.serviceName} Basic amount`);
 
-        const tFuel = document.createElement('input');
-        tFuel.type = 'text';
-        tFuel.inputMode = 'decimal';
-        tFuel.autocomplete = 'off';
-        tFuel.className = 'modern-input';
-        tFuel.placeholder = 'Fuel L';
-        tFuel.title = 'Optional fuel factor (L) for all-in lumpsum dispatch escalation';
-        tFuel.value = row.tariffFuelFactor ?? '';
-        tFuel.readOnly = !canEdit;
-        tFuel.setAttribute('aria-label', `${row.customerName}, ${row.serviceName} Basic fuel factor liters`);
-
-        tariffTop.append(tAmt, tFuel);
+        tariffTop.append(tAmt);
 
         const tDate = document.createElement('input');
         tDate.type = 'date';
@@ -417,7 +353,6 @@
 
         row.tDateInput = tDate;
         row.tAmtInput = tAmt;
-        row.tFuelInput = tFuel;
 
         const tMeta = document.createElement('small');
         tMeta.className = 'rate-cell-sub ui-caption ui-muted';
@@ -447,18 +382,7 @@
         bAmt.readOnly = !canEdit;
         bAmt.setAttribute('aria-label', `${row.customerName}, ${row.serviceName} BAF amount`);
 
-        const bFuel = document.createElement('input');
-        bFuel.type = 'text';
-        bFuel.inputMode = 'decimal';
-        bFuel.autocomplete = 'off';
-        bFuel.className = 'modern-input';
-        bFuel.placeholder = 'Fuel L';
-        bFuel.title = 'Optional fuel factor (L) for weekly BAF fuel adjustment (e.g. 350, 310, 525)';
-        bFuel.value = row.bafFuelFactor ?? '';
-        bFuel.readOnly = !canEdit;
-        bFuel.setAttribute('aria-label', `${row.customerName}, ${row.serviceName} BAF fuel factor liters`);
-
-        bafTop.append(bAmt, bFuel);
+        bafTop.append(bAmt);
 
         const bDate = document.createElement('input');
         bDate.type = 'date';
@@ -472,7 +396,6 @@
 
         row.bDateInput = bDate;
         row.bAmtInput = bAmt;
-        row.bFuelInput = bFuel;
 
         const bMeta = document.createElement('small');
         bMeta.className = 'rate-cell-sub ui-caption ui-muted';
@@ -508,15 +431,13 @@
             if (!canEdit) return;
             row.tariffEffectiveDate = tDate.value;
             row.tariffAmount = tAmt.value.trim();
-            row.tariffFuelFactor = tFuel.value.trim();
             row.bafEffectiveDate = bDate.value;
             row.bafAmount = bAmt.value.trim();
-            row.bafFuelFactor = bFuel.value.trim();
             dirty = true;
             syncCombinedRowClasses(row, tr);
             updateCountsOnly();
         };
-        [tDate, tAmt, tFuel, bDate, bAmt, bFuel].forEach(el => el.addEventListener('input', onInput));
+        [tDate, tAmt, bDate, bAmt].forEach(el => el.addEventListener('input', onInput));
 
         row.element = tr;
         syncCombinedRowClasses(row, tr);
@@ -580,7 +501,7 @@
         if (pageRows.length === 0) {
             const emptyTr = document.createElement('tr');
             const td = document.createElement('td');
-            td.colSpan = isCombined ? 5 : 6;
+            td.colSpan = 5;
             td.className = 'ui-caption ui-muted';
             td.textContent = 'No matching rate rows. Adjust filters or click "+ Add new rates".';
             emptyTr.append(td);
@@ -894,16 +815,7 @@
                     bInput.value = existing ? (existing.bafAmount || '') : '';
                     bInput.setAttribute('aria-label', `${svc.name} BAF amount`);
 
-                    const fInput = document.createElement('input');
-                    fInput.type = 'text';
-                    fInput.inputMode = 'decimal';
-                    fInput.autocomplete = 'off';
-                    fInput.className = 'modern-input js-wiz-fuel';
-                    fInput.placeholder = 'Fuel L (opt.)';
-                    fInput.value = existing ? (existing.bafFuelFactor || '') : '';
-                    fInput.setAttribute('aria-label', `${svc.name} Fuel liters`);
-
-                    rowEl.append(tInput, bInput, fInput);
+                    rowEl.append(tInput, bInput);
                 } else {
                     const aInput = document.createElement('input');
                     aInput.type = 'text';
@@ -914,16 +826,7 @@
                     aInput.value = existing ? (existing.amount || '') : '';
                     aInput.setAttribute('aria-label', `${svc.name} amount`);
 
-                    const fInput = document.createElement('input');
-                    fInput.type = 'text';
-                    fInput.inputMode = 'decimal';
-                    fInput.autocomplete = 'off';
-                    fInput.className = 'modern-input js-wiz-fuel';
-                    fInput.placeholder = 'Fuel L (opt.)';
-                    fInput.value = existing ? (existing.fuelFactor || '') : '';
-                    fInput.setAttribute('aria-label', `${svc.name} Fuel liters`);
-
-                    rowEl.append(aInput, fInput);
+                    rowEl.append(aInput);
                 }
                 frag.append(rowEl);
             });
@@ -1022,11 +925,9 @@
                 if (isCombined) {
                     const tVal = normalizeAmount(node.querySelector('.js-wiz-tariff')?.value || '');
                     const bVal = normalizeAmount(node.querySelector('.js-wiz-baf')?.value || '');
-                    const fVal = (node.querySelector('.js-wiz-fuel')?.value || '').trim();
                     if (existing) {
                         if (tVal !== '') { existing.tariffAmount = tVal; existing.tariffEffectiveDate = tDateVal; }
                         if (bVal !== '') { existing.bafAmount = bVal; existing.bafEffectiveDate = bDateVal; }
-                        if (fVal !== '') { existing.bafFuelFactor = fVal; }
                     } else {
                         rows.unshift({
                             customerId: customer.id, customerCode: customer.code, customerName: customer.name,
@@ -1034,18 +935,16 @@
                             terminalId: terminal.id, terminalName: terminal.name,
                             serviceId: service.id, serviceName: service.name,
                             vesselType,
-                            tariffEffectiveDate: tDateVal, tariffAmount: tVal, tariffFuelFactor: '',
-                            bafEffectiveDate: bDateVal, bafAmount: bVal, bafFuelFactor: fVal,
+                            tariffEffectiveDate: tDateVal, tariffAmount: tVal,
+                            bafEffectiveDate: bDateVal, bafAmount: bVal,
                             isPendingTariff: tVal === '', isPendingBaf: bVal === '', isAdded: true
                         });
                     }
                     addedCount++;
                 } else {
                     const aVal = normalizeAmount(node.querySelector('.js-wiz-single')?.value || '');
-                    const fVal = (node.querySelector('.js-wiz-fuel')?.value || '').trim();
                     if (existing) {
                         if (aVal !== '') { existing.amount = aVal; existing.effectiveDate = sDateVal; }
-                        if (fVal !== '') { existing.fuelFactor = fVal; }
                     } else {
                         rows.unshift({
                             customerId: customer.id, customerCode: customer.code, customerName: customer.name,
@@ -1053,7 +952,7 @@
                             terminalId: terminal.id, terminalName: terminal.name,
                             serviceId: service.id, serviceName: service.name,
                             vesselType: model.kind === 1 ? vesselType : null,
-                            effectiveDate: sDateVal, amount: aVal, fuelFactor: fVal,
+                            effectiveDate: sDateVal, amount: aVal,
                             originalAmount: '', originalDate: sDateVal
                         });
                     }
@@ -1112,9 +1011,9 @@
             if (!selected.length) {
                 return { error: 'Edit an amount or effective date, or add a new rate first.' };
             }
-            const invalid = selected.find(row => !validDate(row.effectiveDate) || scaled(row.amount) === null || !parseFuelFactor(row.fuelFactor).valid);
+            const invalid = selected.find(row => !validDate(row.effectiveDate) || scaled(row.amount) === null);
             if (invalid) {
-                return { error: 'Correct invalid dates, amounts, and fuel factors before saving. Hidden edited rows are included.' };
+                return { error: 'Correct invalid dates and amounts before saving. Hidden edited rows are included.' };
             }
             const keys = new Set();
             for (const row of selected) {
@@ -1127,7 +1026,6 @@
             const mapped = selected.map(row => ({
                 customerId: row.customerId, portId: row.portId, terminalId: row.terminalId, serviceId: row.serviceId,
                 vesselType: model.kind === 1 ? (row.vesselType ?? null) : null,
-                fuelFactorLiters: parseFuelFactor(row.fuelFactor).value,
                 effectiveDate: row.effectiveDate, amount: normalizeAmount(row.amount),
                 sourceScheduleId: row.sourceScheduleId ?? model.scheduleId ?? null,
                 sourceServiceEntryId: row.sourceServiceEntryId ?? null,
@@ -1152,9 +1050,8 @@
         for (const row of rows) {
             if (combinedTariffChanged(row)) {
                 const amt = normalizeAmount(row.tariffAmount);
-                const tFuelParsed = parseFuelFactor(row.tariffFuelFactor);
-                if (!validDate(row.tariffEffectiveDate) || scaled(amt) === null || !tFuelParsed.valid || (model.scheduleId && Number(amt) <= 0)) {
-                    return { error: `Check Basic date/amount/fuel for ${row.customerName} · ${row.serviceName}.` };
+                if (!validDate(row.tariffEffectiveDate) || scaled(amt) === null || (model.scheduleId && Number(amt) <= 0)) {
+                    return { error: `Check Basic date/amount for ${row.customerName} · ${row.serviceName}.` };
                 }
                 const key = [row.customerId, row.terminalId, row.serviceId, row.tariffEffectiveDate, row.vesselType || ''].join('|');
                 if (tKeys.has(key)) return { error: 'Duplicate Basic customer, terminal, service, vessel type and effective date.' };
@@ -1162,7 +1059,6 @@
                 tariffRows.push({
                     customerId: row.customerId, portId: row.portId, terminalId: row.terminalId, serviceId: row.serviceId,
                     vesselType: row.vesselType ?? null,
-                    fuelFactorLiters: tFuelParsed.value,
                     effectiveDate: row.tariffEffectiveDate, amount: amt,
                     sourceScheduleId: row.sourceScheduleId ?? model.scheduleId ?? null,
                     sourceServiceEntryId: row.sourceServiceEntryId ?? null,
@@ -1171,9 +1067,8 @@
             }
             if (combinedBafChanged(row)) {
                 const amt = normalizeAmount(row.bafAmount);
-                const bFuelParsed = parseFuelFactor(row.bafFuelFactor);
-                if (!isTuesday(row.bafEffectiveDate) || scaled(amt) === null || !bFuelParsed.valid) {
-                    return { error: `Check BAF Tuesday date/amount/fuel for ${row.customerName} · ${row.serviceName}.` };
+                if (!isTuesday(row.bafEffectiveDate) || scaled(amt) === null) {
+                    return { error: `Check BAF Tuesday date/amount for ${row.customerName} · ${row.serviceName}.` };
                 }
                 const key = [row.customerId, row.terminalId, row.serviceId, row.bafEffectiveDate].join('|');
                 const existingBaf = bSeen.get(key);
@@ -1185,7 +1080,6 @@
                 }
                 const bafItem = {
                     customerId: row.customerId, portId: row.portId, terminalId: row.terminalId, serviceId: row.serviceId,
-                    fuelFactorLiters: bFuelParsed.value,
                     effectiveDate: row.bafEffectiveDate, amount: amt,
                     sourceScheduleId: row.sourceScheduleId ?? model.scheduleId ?? null,
                     sourceServiceEntryId: row.sourceServiceEntryId ?? null,

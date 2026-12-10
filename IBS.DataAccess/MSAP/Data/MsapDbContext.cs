@@ -46,7 +46,6 @@ namespace IBS.DataAccess.MSAP.Data
 
         public DbSet<BafRate> MsapBafRates { get; set; }
         public DbSet<RateUpload> MsapRateUploads { get; set; }
-        public DbSet<FuelPriceAdjustment> MsapFuelPriceAdjustments { get; set; }
 
         public DbSet<OtherTugCharge> MsapOtherTugCharges { get; set; }
         public DbSet<OtherTugChargeLine> MsapOtherTugChargeLines { get; set; }
@@ -136,7 +135,6 @@ namespace IBS.DataAccess.MSAP.Data
             builder.Entity<TariffRate>(tariff =>
             {
                 tariff.ToTable("mmsi_tariff_rates");
-                tariff.Property(rate => rate.FuelFactorLiters).HasPrecision(10, 2);
                 tariff.HasIndex(rate => new { rate.CustomerId, rate.TerminalId, rate.ServiceId, rate.AsOfDate, rate.VesselType })
                     .IsUnique()
                     .AreNullsDistinct(false);
@@ -144,19 +142,10 @@ namespace IBS.DataAccess.MSAP.Data
             builder.Entity<BafRate>(baf =>
             {
                 baf.ToTable("mmsi_baf_rates");
-                baf.Property(rate => rate.FuelFactorLiters).HasPrecision(10, 2);
                 baf.HasIndex(rate => new { rate.CustomerId, rate.TerminalId, rate.ServiceId, rate.AsOfDate });
             });
             builder.Entity<RateUpload>().ToTable("mmsi_rate_uploads");
             builder.Entity<RateUpload>().HasIndex(upload => new { upload.Company, upload.UploadedAt });
-            builder.Entity<FuelPriceAdjustment>(fuel =>
-            {
-                fuel.ToTable("mmsi_fuel_price_adjustments");
-                fuel.Property(x => x.PriceChangePerLiter).HasPrecision(10, 2);
-                fuel.Property(x => x.CumulativePerLiter).HasPrecision(10, 2);
-                fuel.HasIndex(x => new { x.Company, x.EffectiveDate });
-                fuel.HasIndex(x => new { x.Company, x.ApprovedAt });
-            });
             builder.Entity<Tugboat>().ToTable("mmsi_tugboats");
             builder.Entity<TugMaster>().ToTable("mmsi_tug_masters");
             builder.Entity<TugboatOwner>().ToTable("mmsi_tugboat_owners");
