@@ -8,7 +8,7 @@ import { launchBrowserSession, attemptAutoLogin } from "./browser-session.mjs";
 
 const DEFAULT_PORT = 5073;
 const DEFAULT_OLLAMA_URL = process.env.OLLAMA_HOST || "http://localhost:11434";
-const DEFAULT_MODEL = process.env.GUIDED_HANDS_MODEL || "qwen2.5-coder:3b";
+const DEFAULT_MODEL = process.env.GUIDED_HANDS_MODEL || "phi4-mini:latest";
 const DEFAULT_OPENCODE_MODELS = [
     "opencode/deepseek-v4.1-flash-free",
     "opencode/nemotron-3.5-lightning-free",
@@ -59,7 +59,7 @@ Options:
   --no-autostart           Fail instead of auto-starting IBSWeb on --port when server is down
   --port <number>          Local IBSWeb port (default: 5073)
   --base-url <url>         Base URL override (default: http://localhost:<port>)
-  --model <name>           Ollama model name (default: qwen2.5-coder:3b)
+  --model <name>           Ollama model name (default: phi4-mini:latest)
   --ollama-url <url>       Ollama base URL (default: http://localhost:11434)
   --account <name>         Load login credentials from gitignored artifacts/proof-verify/test-accounts.local.json
   --user <username>        Login username (or IBS_VERIFY_USER env var)
