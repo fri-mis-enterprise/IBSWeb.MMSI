@@ -21,6 +21,9 @@
             <div class="flex gap-2 ui-actions">
                 @if (Model.CustomerOrderSlipId.HasValue)
                 {
+                    <a class="modern-btn-primary" asp-controller="CustomerOrderSlip" asp-action="Details" asp-route-id="@Model.CustomerOrderSlipId.Value" asp-route-dispatchTicketId="@Model.DispatchTicketId" asp-fragment="actualTicketEntry">
+                        <span class="material-symbols-outlined">open_in_new</span> Open in COS
+                    </a>
                     <a class="modern-btn-secondary" asp-controller="CustomerOrderSlip" asp-action="Details" asp-route-id="@Model.CustomerOrderSlipId.Value" data-ui-back>
                         <span class="material-symbols-outlined">arrow_back</span> Back
                     </a>
@@ -186,82 +189,96 @@
 
             <!-- Right Column: Tariff Details -->
             <div class="modern-col-8">
-                <div class="modern-card ui-card">
-                    <div class="modern-card-header-info ui-card-header">
-                        <span class="material-symbols-outlined">receipt_long</span>
-                        <h2 class="modern-headline-md ui-section-title">Tariff Summary</h2>
-                    </div>
-                    <div class="modern-card-body ui-card-body">
-                        <div class="modern-table-container" style="border: 1px solid var(--outline-variant);">
-                            <table class="modern-table ui-table">
-                                <thead>
-                                    <tr>
-                                        <th>Service Description</th>
-                                        <th class="text-right">Rate</th>
-                                        <th class="text-right">Disc. (%)</th>
-                                        <th class="text-right">Billing Amount</th>
-                                        <th class="text-right">Net Revenue</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    <tr>
-                                        <td class="font-bold">Dispatch Service</td>
-                                        <td class="text-right">@Model.DispatchRate.ToString("N2")</td>
-                                        <td class="text-right text-error font-bold">@Model.DispatchDiscount.ToString("N2")%</td>
-                                        <td class="text-right font-bold">@Model.DispatchBillingAmount.ToString("N2")</td>
-                                        <td class="text-right font-bold text-success">@Model.DispatchNetRevenue.ToString("N2")</td>
-                                    </tr>
-                                    <tr>
-                                        <td class="font-bold">BAF (Bunker Adjustment)</td>
-                                        <td class="text-right">@Model.BAFRate.ToString("N2")</td>
-                                        <td class="text-right text-error font-bold">@Model.BAFDiscount.ToString("N2")%</td>
-                                        <td class="text-right font-bold">@Model.BAFBillingAmount.ToString("N2")</td>
-                                        <td class="text-right font-bold text-success">@Model.BAFNetRevenue.ToString("N2")</td>
-                                    </tr>
-                                    @if (Model.Tugboat is { IsCompanyOwned: false })
-                                    {
-                                        <tr style="background-color: var(--surface-container-low)">
-                                            <td colspan="3" class="italic">
-                                                Outsourced Provider: <span class="font-bold">@Model.Tugboat.TugboatOwner?.TugboatOwnerName</span>
-                                            </td>
-                                            <td class="text-right modern-label ui-label" style="vertical-align: middle">AP Other Tugs:</td>
-                                            <td class="text-right font-bold text-error">(@Model.ApOtherTugs.ToString("N2"))</td>
+                @if (ViewData["CanViewRates"] is true)
+                {
+                    <div class="modern-card ui-card">
+                        <div class="modern-card-header-info ui-card-header">
+                            <span class="material-symbols-outlined">receipt_long</span>
+                            <h2 class="modern-headline-md ui-section-title">Tariff Summary</h2>
+                        </div>
+                        <div class="modern-card-body ui-card-body">
+                            <div class="modern-table-container" style="border: 1px solid var(--outline-variant);">
+                                <table class="modern-table ui-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Service Description</th>
+                                            <th class="text-right">Rate</th>
+                                            <th class="text-right">Disc. (%)</th>
+                                            <th class="text-right">Billing Amount</th>
+                                            <th class="text-right">Net Revenue</th>
                                         </tr>
-                                    }
-                                </tbody>
-                            </table>
-                        </div>
-
-                        <!-- Financial Summary Card -->
-                        <div class="financial-summary-card mt-4">
-                            <div class="financial-item">
-                                <span class="financial-label">Grand Total Billing</span>
-                                <span class="financial-value primary">₱ @Model.TotalBilling.ToString("N2")</span>
+                                    </thead>
+                                    <tbody>
+                                        <tr>
+                                            <td class="font-bold">Dispatch Service</td>
+                                            <td class="text-right">@Model.DispatchRate.ToString("N2")</td>
+                                            <td class="text-right text-error font-bold">@Model.DispatchDiscount.ToString("N2")%</td>
+                                            <td class="text-right font-bold">@Model.DispatchBillingAmount.ToString("N2")</td>
+                                            <td class="text-right font-bold text-success">@Model.DispatchNetRevenue.ToString("N2")</td>
+                                        </tr>
+                                        <tr>
+                                            <td class="font-bold">BAF (Bunker Adjustment)</td>
+                                            <td class="text-right">@Model.BAFRate.ToString("N2")</td>
+                                            <td class="text-right text-error font-bold">@Model.BAFDiscount.ToString("N2")%</td>
+                                            <td class="text-right font-bold">@Model.BAFBillingAmount.ToString("N2")</td>
+                                            <td class="text-right font-bold text-success">@Model.BAFNetRevenue.ToString("N2")</td>
+                                        </tr>
+                                        @if (Model.Tugboat is { IsCompanyOwned: false })
+                                        {
+                                            <tr style="background-color: var(--surface-container-low)">
+                                                <td colspan="3" class="italic">
+                                                    Outsourced Provider: <span class="font-bold">@Model.Tugboat.TugboatOwner?.TugboatOwnerName</span>
+                                                </td>
+                                                <td class="text-right modern-label ui-label" style="vertical-align: middle">AP Other Tugs:</td>
+                                                <td class="text-right font-bold text-error">(@Model.ApOtherTugs.ToString("N2"))</td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
                             </div>
-                            <div class="financial-divider"></div>
-                            <div class="financial-item">
-                                <span class="financial-label">Net Revenue Realized</span>
-                                <span class="financial-value secondary">₱ @Model.TotalNetRevenue.ToString("N2")</span>
+
+                            <!-- Financial Summary Card -->
+                            <div class="financial-summary-card mt-4">
+                                <div class="financial-item">
+                                    <span class="financial-label">Grand Total Billing</span>
+                                    <span class="financial-value primary">₱ @Model.TotalBilling.ToString("N2")</span>
+                                </div>
+                                @if (Model.Tugboat is { IsCompanyOwned: false } && Model.ApOtherTugs > 0)
+                                {
+                                    <div class="financial-divider"></div>
+                                    <div class="financial-item">
+                                        <span class="financial-label">Outsourced Tug Cost</span>
+                                        <span class="financial-value text-error">₱ (@Model.ApOtherTugs.ToString("N2"))</span>
+                                    </div>
+                                }
+                                <div class="financial-divider"></div>
+                                <div class="financial-item">
+                                    <span class="financial-label">Net Revenue Realized</span>
+                                    <span class="financial-value secondary">₱ @Model.TotalNetRevenue.ToString("N2")</span>
+                                </div>
                             </div>
                         </div>
-
-
                     </div>
-                </div>
+                }
+                else
+                {
+                    <div class="modern-card ui-card">
+                        <div class="modern-card-header-info ui-card-header">
+                            <span class="material-symbols-outlined">lock</span>
+                            <h2 class="modern-headline-md ui-section-title">Tariff &amp; Billing Summary</h2>
+                        </div>
+                        <div class="modern-card-body ui-card-body">
+                            <p class="ui-body ui-muted">Tariff rates, commercial discounts, and billing revenue are restricted to Commercial and Finance.</p>
+                        </div>
+                    </div>
+                }
             </div>
         </div>
     </main>
 </div>
 
 @section Scripts {
-    <script>
-        window.IBS_TOUR_STEPS = [
-            { selector: '.modern-grid > .modern-col-4 > .modern-card', title: 'Service details', text: 'Review the customer, vessel, location, service, tugboat, and any supporting media attached to this ticket.', interactive: false },
-            { selector: '.dispatch-timeline', title: 'Actual service times', text: 'Departure and arrival are the recorded service times. Check the net duration before reviewing tariff amounts.', interactive: false },
-            { selector: '.modern-grid > .modern-col-8 .modern-table-container', title: 'Tariff summary', text: 'Review dispatch and bunker adjustment rates, discounts, billing amounts, and net revenue. Outsourced tug costs appear when applicable.', interactive: false },
-            { selector: '.financial-summary-card', title: 'Financial totals', text: 'See the ticket’s grand total billing and net revenue. Ticket changes are performed from the linked COS.', interactive: false }
-        ];
-    </script>
+
     <script>
         $(document).ready(function () {
             // Image Preview

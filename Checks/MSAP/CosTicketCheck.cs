@@ -24,7 +24,7 @@ namespace Checks.MSAP
             var companyTug = await db.MsapTugboats.FirstAsync();
             var subcontractor = new Tugboat
             {
-                TugboatNumber = "C01", TugboatName = "COS subcontractor", PortId = terminal.PortId,
+                TugboatNumber = "C01", TugboatName = "COS subcontractor",
                 IsCompanyOwned = false
             };
             var master = new TugMaster { TugMasterNumber = "COS01", TugMasterName = "COS check master" };
@@ -32,6 +32,7 @@ namespace Checks.MSAP
             await db.SaveChangesAsync();
             var schedule = new VesselSchedule
             {
+                VoyageNumber = "COS-CHECK",
                 CustomerId = customer.CustomerId, VesselId = vessel.VesselId,
                 PortId = terminal.PortId, TerminalId = terminal.TerminalId,
                 PlannedStart = new DateTime(2025, 6, 1, 8, 0, 0), PlannedEnd = new DateTime(2025, 6, 1, 10, 0, 0),
@@ -40,10 +41,11 @@ namespace Checks.MSAP
                 {
                     TugboatId = tugId, ServiceId = service.ServiceId,
                     TariffBasis = TariffChargeBasis.PerMove, BafMethod = BafCalculationMethod.PerHour,
-                    ManualTariffRate = 0m, ManualBafRate = 35000m
+                    ManualTariffRate = 100m, ManualBafRate = 35000m
                 }).ToList()
             };
-            Check((await schedules.CreateAsync(schedule, "check")).IsSuccess, "Could not prepare COS check.");
+            var created = await schedules.CreateAsync(schedule, "check");
+            Check(created.IsSuccess, $"Could not prepare COS check: {created.Message}");
             await db.Entry(schedule).ReloadAsync();
             var approved = await schedules.ConfirmAsync(schedule.VesselScheduleId, schedule.CreatedDate, "check");
             Check(approved.IsSuccess, approved.Message!);
@@ -100,8 +102,8 @@ namespace Checks.MSAP
             second.TimeLeft = actual.TimeLeft; second.TimeArrived = actual.TimeArrived; second.TugMasterId = master.TugMasterId;
             var secondSaved = await dispatch.CreateDispatchTicketAsync(second, null, null, "check", default);
             Check(secondSaved.IsSuccess, secondSaved.Message!);
-            Check((await JobProgressCalculator.LoadAsync(work, job, schedule, default)).Stage == JobProgressCalculator.TariffStage,
-                "Recording all required services did not advance service progress.");
+            Check((await JobProgressCalculator.LoadAsync(work, job, schedule, default)).Stage == JobProgressCalculator.BillingStage,
+                "Recording all required services with calculated charges did not advance to billing.");
             var changed = new DispatchTicketViewModel();
             changed.FromEntity(ticket);
             changed.ServiceId = int.MaxValue;

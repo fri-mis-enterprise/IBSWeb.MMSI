@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
+using Microsoft.AspNetCore.Mvc.ModelBinding.Validation;
 using Microsoft.AspNetCore.Mvc.Rendering;
 
 namespace IBS.Models.MSAP.MasterFile
@@ -24,11 +25,8 @@ namespace IBS.Models.MSAP.MasterFile
         public int PortId { get; set; }
 
         [ForeignKey(nameof(PortId))]
+        [ValidateNever]
         public Port Port { get; set; } = null!;
-
-        [StringLength(10)]
-        [Column("msap_recid", TypeName = "varchar(10)")]
-        public string? MsapRecId { get; set; }
 
         [NotMapped]
         public List<SelectListItem>? Ports { get; set; }

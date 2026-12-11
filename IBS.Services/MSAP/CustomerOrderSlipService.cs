@@ -32,7 +32,7 @@ namespace IBS.Services.MSAP
                     if (entry == null || job?.Status != MsapConstants.CustomerOrderSlipStatus.Open
                         || schedule!.Status is MsapConstants.VesselScheduleStatus.Completed or MsapConstants.VesselScheduleStatus.Cancelled
                         || await unitOfWork.Billing.GetAsync(b => b.CustomerOrderSlipId == customerOrderSlipId, ct) != null
-                        || await unitOfWork.DispatchTicket.GetAsync(t => t.VesselScheduleServiceEntryId == entryId, ct) != null)
+                        || await unitOfWork.DispatchTicket.GetAsync(t => t.VesselScheduleServiceEntryId == entryId && t.Status != MsapConstants.DispatchTicketStatus.Deleted, ct) != null)
                     {
                         return;
                     }
@@ -44,7 +44,22 @@ namespace IBS.Services.MSAP
                     entry.CancelledAt = DateTimeHelper.GetCurrentPhilippineTime();
                     entry.CancelledByUserId = userId;
                     entry.CancellationReason = reason.Trim();
-                    if (schedule.ServiceEntries.All(e => e.CancelledAt.HasValue))
+                    var remainingEntries = schedule.ServiceEntries.Where(e => !e.CancelledAt.HasValue).ToList();
+                    var allResolvedWithNoActive = remainingEntries.Count == 0;
+                    if (!allResolvedWithNoActive
+                        && await unitOfWork.DispatchTicket.GetAsync(t => t.CustomerOrderSlipId == customerOrderSlipId && t.Status != MsapConstants.DispatchTicketStatus.Deleted, ct) == null)
+                    {
+                        allResolvedWithNoActive = true;
+                        foreach (var rem in remainingEntries)
+                        {
+                            if (await unitOfWork.DispatchTicket.GetAsync(t => t.VesselScheduleServiceEntryId == rem.VesselScheduleServiceEntryId && t.Status == MsapConstants.DispatchTicketStatus.Deleted, ct) == null)
+                            {
+                                allResolvedWithNoActive = false;
+                                break;
+                            }
+                        }
+                    }
+                    if (allResolvedWithNoActive)
                     {
                         schedule.Status = MsapConstants.VesselScheduleStatus.Cancelled;
                         job.Status = MsapConstants.CustomerOrderSlipStatus.Cancelled;
@@ -165,7 +180,7 @@ namespace IBS.Services.MSAP
             {
                 return "Edit the vessel schedule instead. Scheduled COS records cannot be revised directly.";
             }
-            if (await unitOfWork.DispatchTicket.GetAsync(t => t.CustomerOrderSlipId == job.CustomerOrderSlipId, ct) != null)
+            if (await unitOfWork.DispatchTicket.GetAsync(t => t.CustomerOrderSlipId == job.CustomerOrderSlipId && t.Status != MsapConstants.DispatchTicketStatus.Deleted, ct) != null)
             {
                 return "This COS already has Dispatch Tickets and cannot be edited.";
             }
@@ -190,11 +205,20 @@ namespace IBS.Services.MSAP
                         result = ServiceResult.Failure("COS not found.", ServiceResultStatus.NotFound);
                         return;
                     }
-                    string? error = await GetEditErrorAsync(customerOrderSlip, cancellationToken);
+                    var error = await GetEditErrorAsync(customerOrderSlip, cancellationToken);
                     if (error != null)
                     {
                         result = ServiceResult.Failure(error);
                         return;
+                    }
+                    if (model.Date != customerOrderSlip.Date)
+                    {
+                        var newDateGuard = await GuardClosedPeriodAsync(model.Date, cancellationToken);
+                        if (newDateGuard != null)
+                        {
+                            result = newDateGuard;
+                            return;
+                        }
                     }
                     var timeError = ValidateTimeRange(model.PlannedStartTime, model.PlannedEndTime);
                     if (timeError != null)
@@ -202,8 +226,6 @@ namespace IBS.Services.MSAP
                         result = ServiceResult.Failure(timeError);
                         return;
                     }
-
-                    var old = (customerOrderSlip.CustomerId, customerOrderSlip.VesselId, customerOrderSlip.PortId, customerOrderSlip.TerminalId);
 
                     customerOrderSlip.Date = model.Date;
                     customerOrderSlip.CustomerId = model.CustomerId;
@@ -219,9 +241,6 @@ namespace IBS.Services.MSAP
                     customerOrderSlip.Remarks = model.Remarks;
                     customerOrderSlip.EditedBy = username;
                     customerOrderSlip.EditedDate = DateTimeHelper.GetCurrentPhilippineTime();
-
-                    // Cascade updates to related records
-                    await SyncRelatedRecordsAsync(customerOrderSlip, old, cancellationToken);
 
                     await RecordAuditAsync($"Edited COS #{customerOrderSlip.CustomerOrderSlipNumber}", username, cancellationToken, customerOrderSlip.CustomerOrderSlipId, customerOrderSlip.CustomerOrderSlipNumber);
                     await unitOfWork.SaveAsync(cancellationToken);
@@ -239,12 +258,17 @@ namespace IBS.Services.MSAP
 
         public Task<ServiceResult> CancelCustomerOrderSlipAsync(int id, string username, CancellationToken ct = default)
         {
-            return ChangeBookingStatusAsync(id, MsapConstants.VesselScheduleStatus.Cancelled, username, ct);
+            return CancelCustomerOrderSlipAsync(id, username, null, ct);
+        }
+
+        public Task<ServiceResult> CancelCustomerOrderSlipAsync(int id, string username, string? reason, CancellationToken ct = default)
+        {
+            return ChangeBookingStatusAsync(id, MsapConstants.VesselScheduleStatus.Cancelled, username, reason, ct);
         }
 
         public Task<ServiceResult> CompleteBookingAsync(int id, string username, CancellationToken ct = default)
         {
-            return ChangeBookingStatusAsync(id, MsapConstants.VesselScheduleStatus.Completed, username, ct);
+            return ChangeBookingStatusAsync(id, MsapConstants.VesselScheduleStatus.Completed, username, null, ct);
         }
 
         public static bool CanCompleteService(IEnumerable<DispatchTicket> tickets)
@@ -255,7 +279,12 @@ namespace IBS.Services.MSAP
                 && t.DateArrived.Value.ToDateTime(t.TimeArrived.Value) <= DateTimeHelper.GetCurrentPhilippineTime());
         }
 
-        private async Task<ServiceResult> ChangeBookingStatusAsync(int id, string status, string username, CancellationToken ct)
+        private Task<ServiceResult> ChangeBookingStatusAsync(int id, string status, string username, CancellationToken ct)
+        {
+            return ChangeBookingStatusAsync(id, status, username, null, ct);
+        }
+
+        private async Task<ServiceResult> ChangeBookingStatusAsync(int id, string status, string username, string? reason, CancellationToken ct)
         {
             var result = ServiceResult.Failure("Failed to update the booking. Please try again.");
             try
@@ -292,13 +321,14 @@ namespace IBS.Services.MSAP
                         if (job.Status != MsapConstants.CustomerOrderSlipStatus.Open || tickets.Any(t => t.Status != MsapConstants.DispatchTicketStatus.Deleted || t.BillingId != null)
                             || await unitOfWork.Billing.GetAsync(b => b.CustomerOrderSlipId == id, ct) != null)
                         {
-                            result = ServiceResult.Failure("Cannot cancel this COS. Resolve its active Dispatch Tickets and billing first. Posted billing must follow the reversal workflow.", ServiceResultStatus.ValidationError);
+                            result = ServiceResult.Failure("Cannot cancel this COS. Resolve its active Dispatch Tickets and billing first. Only unapproved billing preparations can be discarded; approved bills must be retained.", ServiceResultStatus.ValidationError);
                             return;
                         }
                         job.Status = MsapConstants.CustomerOrderSlipStatus.Cancelled;
                         job.EditedBy = username;
                         job.EditedDate = DateTimeHelper.GetCurrentPhilippineTime();
-                        await RecordAuditAsync($"Cancelled COS #{job.CustomerOrderSlipNumber}; linked booking cancelled and records retained.", username, ct, id, job.CustomerOrderSlipNumber);
+                        var reasonSuffix = string.IsNullOrWhiteSpace(reason) ? "" : $". Reason: {reason.Trim()}";
+                        await RecordAuditAsync($"User-initiated cancellation: Cancelled COS #{job.CustomerOrderSlipNumber} by {username}{reasonSuffix}; linked booking cancelled and records retained.", username, ct, id, job.CustomerOrderSlipNumber);
                     }
                     else
                     {
@@ -314,7 +344,11 @@ namespace IBS.Services.MSAP
                         schedule.Status = status;
                         schedule.EditedBy = username;
                         schedule.EditedDate = DateTimeHelper.GetCurrentPhilippineTime();
-                        await unitOfWork.AuditTrail.AddAsync(new AuditTrail(username, $"Vessel schedule #{schedule.VesselScheduleId} marked {status} through COS #{job.CustomerOrderSlipNumber}.", "Vessel Schedule", schedule.VesselScheduleId), ct);
+                        var reasonSuffix = string.IsNullOrWhiteSpace(reason) ? "" : $". Reason: {reason.Trim()}";
+                        var schedAudit = status == MsapConstants.VesselScheduleStatus.Cancelled
+                            ? $"User-initiated cancellation: Vessel schedule #{schedule.VesselScheduleId} cancelled through COS #{job.CustomerOrderSlipNumber} by {username}{reasonSuffix}."
+                            : $"Vessel schedule #{schedule.VesselScheduleId} marked {status} through COS #{job.CustomerOrderSlipNumber}.";
+                        await unitOfWork.AuditTrail.AddAsync(new AuditTrail(username, schedAudit, "Vessel Schedule", schedule.VesselScheduleId), ct);
                     }
                     await unitOfWork.SaveAsync(ct);
                     result = ServiceResult.Success(status == MsapConstants.VesselScheduleStatus.Cancelled
@@ -327,70 +361,6 @@ namespace IBS.Services.MSAP
             {
                 logger.LogError(ex, "Failed to change booking status for COS {Id}", id);
                 return ServiceResult.Failure("Failed to update the booking. Please try again.");
-            }
-        }
-
-        private async Task SyncRelatedRecordsAsync(CustomerOrderSlip customerOrderSlip, (int CustomerId, int VesselId, int PortId, int TerminalId) old, CancellationToken cancellationToken)
-        {
-            var criticalChanged = customerOrderSlip.CustomerId != old.CustomerId ||
-                                  customerOrderSlip.VesselId != old.VesselId ||
-                                  customerOrderSlip.PortId != old.PortId ||
-                                  customerOrderSlip.TerminalId != old.TerminalId;
-
-            // 1. Update unbilled dispatch tickets
-            var tickets = await unitOfWork.DispatchTicket.GetAllAsync(
-                dt => dt.CustomerOrderSlipId == customerOrderSlip.CustomerOrderSlipId &&
-                      dt.Status != MsapConstants.DispatchTicketStatus.Billed &&
-                      dt.Status != MsapConstants.DispatchTicketStatus.Deleted,
-                cancellationToken);
-
-            foreach (var ticket in tickets)
-            {
-                ticket.CustomerId = customerOrderSlip.CustomerId;
-                ticket.VesselId = customerOrderSlip.VesselId;
-                ticket.VoyageNumber = customerOrderSlip.VoyageNumber;
-                ticket.COSNumber = customerOrderSlip.COSNumber;
-                ticket.PortId = customerOrderSlip.PortId;
-                ticket.TerminalId = customerOrderSlip.TerminalId;
-                ticket.Date = customerOrderSlip.Date;
-
-                if (criticalChanged && ticket.Status is not MsapConstants.DispatchTicketStatus.ForTariff)
-                {
-                    ticket.Status = MsapConstants.DispatchTicketStatus.ForTariff;
-                    ticket.DispatchRate = 0;
-                    ticket.DispatchBillingAmount = 0;
-                    ticket.DispatchDiscount = 0;
-                    ticket.DispatchNetRevenue = 0;
-                    ticket.BAFRate = 0;
-                    ticket.BAFBillingAmount = 0;
-                    ticket.BAFDiscount = 0;
-                    ticket.BAFNetRevenue = 0;
-                    ticket.TotalBilling = 0;
-                    ticket.TotalNetRevenue = 0;
-                    ticket.ApOtherTugs = 0;
-                    ticket.ApOtherTugsIncludesVat = true;
-                    ticket.TariffBy = string.Empty;
-                    ticket.TariffDate = default;
-                    ticket.TariffEditedBy = string.Empty;
-                    ticket.TariffEditedDate = null;
-                }
-            }
-
-            // 2. Update unposted/uncollected billings
-            var billings = await unitOfWork.Billing.GetAllAsync(
-                b => b.CustomerOrderSlipId == customerOrderSlip.CustomerOrderSlipId &&
-                     (b.Status == MsapConstants.BillingStatus.ForPosting || b.Status == MsapConstants.BillingStatus.ForCollection),
-                cancellationToken);
-
-            foreach (var billing in billings)
-            {
-                billing.CustomerId = customerOrderSlip.CustomerId;
-                billing.VesselId = customerOrderSlip.VesselId;
-                billing.VoyageNumber = customerOrderSlip.VoyageNumber;
-                billing.COSNumber = customerOrderSlip.COSNumber;
-                billing.PortId = customerOrderSlip.PortId;
-                billing.TerminalId = customerOrderSlip.TerminalId;
-                billing.Date = customerOrderSlip.Date;
             }
         }
 
@@ -416,6 +386,27 @@ namespace IBS.Services.MSAP
 
                 customerOrderSlip.Status = MsapConstants.CustomerOrderSlipStatus.Closed;
                 await RecordAuditAsync($"Auto-closed COS #{customerOrderSlip.CustomerOrderSlipNumber}", username, cancellationToken, customerOrderSlip.CustomerOrderSlipId, customerOrderSlip.CustomerOrderSlipNumber);
+
+                var schedule = await unitOfWork.VesselSchedule.GetAsync(s => s.CustomerOrderSlipId == customerOrderSlipId, cancellationToken);
+                if (schedule != null && schedule.Status is not (MsapConstants.VesselScheduleStatus.Completed or MsapConstants.VesselScheduleStatus.Cancelled))
+                {
+                    schedule = await unitOfWork.VesselSchedule.GetForUpdateAsync(schedule.VesselScheduleId, cancellationToken);
+                    if (schedule != null && schedule.Status is not (MsapConstants.VesselScheduleStatus.Completed or MsapConstants.VesselScheduleStatus.Cancelled))
+                    {
+                        schedule.Status = MsapConstants.VesselScheduleStatus.Completed;
+                        schedule.EditedBy = username;
+                        schedule.EditedDate = DateTimeHelper.GetCurrentPhilippineTime();
+                        await unitOfWork.AuditTrail.AddAsync(
+                            new AuditTrail(
+                                username,
+                                $"Auto-completed vessel schedule #{schedule.VesselScheduleId} upon final billing approval of COS #{customerOrderSlip.CustomerOrderSlipNumber}.",
+                                "Vessel Schedule",
+                                schedule.VesselScheduleId,
+                                $"VS-{schedule.VesselScheduleId}"),
+                            cancellationToken);
+                    }
+                }
+
                 await unitOfWork.SaveAsync(cancellationToken);
             }
             catch (Exception ex)
@@ -491,32 +482,7 @@ namespace IBS.Services.MSAP
                     }
                     else
                     {
-                        // Assign as an additional tugboat by creating a pending DispatchTicket
-                        var services = await unitOfWork.Service.GetAllAsync(cancellationToken: cancellationToken);
-                        var service = services.FirstOrDefault();
-                        if (service == null)
-                        {
-                            throw new InvalidOperationException("Cannot assign tugboat: no service configured.");
-                        }
-                        int serviceId = service.ServiceId;
-
-                        var ticket = new DispatchTicket
-                        {
-                            CustomerOrderSlipId = customerOrderSlip.CustomerOrderSlipId,
-                            TugBoatId = tugboatId,
-                            CustomerId = customerOrderSlip.CustomerId,
-                            VesselId = customerOrderSlip.VesselId,
-                            PortId = customerOrderSlip.PortId,
-                            TerminalId = customerOrderSlip.TerminalId,
-                            ServiceId = serviceId,
-                            Date = DateOnly.FromDateTime(DateTimeHelper.GetCurrentPhilippineTime()),
-                            DispatchNumber = $"P{customerOrderSlip.CustomerOrderSlipId:X}T{tugboatId:X}",
-                            Status = MsapConstants.DispatchTicketStatus.ForTariff,
-                            CreatedBy = username,
-                            CreatedDate = DateTimeHelper.GetCurrentPhilippineTime()
-                        };
-
-                        await unitOfWork.DispatchTicket.AddAsync(ticket, cancellationToken);
+                        throw new InvalidOperationException("Plan additional tugboats and services through the vessel schedule. Assignment cannot create an incomplete dispatch ticket.");
                     }
 
                     await RecordAuditAsync($"Assigned tugboat {tugboat.TugboatName} to COS #{customerOrderSlip.CustomerOrderSlipNumber}", username, cancellationToken, customerOrderSlip.CustomerOrderSlipId, customerOrderSlip.CustomerOrderSlipNumber);

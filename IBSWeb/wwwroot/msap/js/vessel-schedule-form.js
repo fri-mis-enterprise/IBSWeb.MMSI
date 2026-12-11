@@ -16,24 +16,25 @@
 
     const saveErrors = [...document.querySelectorAll('#scheduleSaveErrors [data-save-error]')];
     if (saveErrors.length) {
-        // ModernAlert accepts HTML; escape server messages containing reference names.
+        // Escape server messages containing reference names before passing trusted HTML.
         const errorMessage = saveErrors.map(error => $('<div>').text(error.textContent).html()).join('<br><br>');
         if (saveErrors.some(error => error.dataset.conflict === 'true')) {
             acknowledgeConflicts(errorMessage);
         } else {
-            ModernAlert.error(errorMessage, 'Schedule could not be saved');
+            ModernAlert.error('', 'Schedule could not be saved', { html: errorMessage });
         }
     }
 
     async function acknowledgeConflicts(errorMessage) {
         const review = await ModernAlert.confirm({
-            title: 'Review schedule conflicts', text: errorMessage, icon: 'warning',
-            confirmText: 'Continue to final confirmation', cancelText: 'Keep editing'
+            title: 'Schedule overlaps found',
+            html: '<span class="schedule-conflict-details">' + errorMessage.replace(/^Overlapping plans:\s*/, '') + '</span>', icon: 'warning',
+            confirmText: 'Continue', cancelText: 'Keep editing'
         });
         if (!review.isConfirmed) return;
         const acknowledgement = await ModernAlert.confirm({
-            title: 'Save this overlapping plan?',
-            text: 'I acknowledge the overlapping vessel, terminal or tugboat bookings. Save this plan with these assignments.',
+            title: 'Save despite these overlaps?',
+            text: 'I have reviewed the overlapping bookings and want to save these assignments.',
             icon: 'warning', confirmText: 'Acknowledge and save', cancelText: 'Keep editing'
         });
         if (!acknowledgement.isConfirmed || !validateForm()) return;
@@ -61,7 +62,11 @@
             if (!response.ok) throw new Error('Unable to load terminals.');
             const items = await response.json();
             if (request.signal.aborted) return;
-            items.forEach(item => terminal.add(new Option(item.text, item.value)));
+            items.forEach(item => {
+                const option = new Option(item.text, item.value);
+                option.dataset.isIoc = String(item.isIoc);
+                terminal.add(option);
+            });
             window.refreshModernSelect($(terminal));
             $(terminal).trigger('change');
             if (message) message.textContent = items.length ? '' : 'No terminals registered for this port.';
@@ -73,43 +78,28 @@
         }
     });
 
-    $(terminal).on('change', () => {
-        updateSummary();
-    });
-
     const customer = document.getElementById('CustomerId');
-    const discountInput = document.getElementById('CosDiscountPercent');
-    const skipDiscount = document.getElementById('SkipCosDiscount');
-
+    let defaultDiscount = 0;
     let discountRequest;
-    $(customer).on('change', async () => {
+    async function loadCustomerDiscount() {
         discountRequest?.abort();
         const request = discountRequest = new AbortController();
-        const customerId = customer.value;
-        discountInput.value = '';
+        defaultDiscount = 0;
         updateSummary();
-        if (!customerId || !form.dataset.discountUrl) return;
+        if (!customer.value) return;
         try {
-            const response = await fetch(form.dataset.discountUrl + '?customerId=' + encodeURIComponent(customerId), { signal: request.signal });
+            const response = await fetch(form.dataset.discountUrl + '?customerId=' + encodeURIComponent(customer.value), { signal: request.signal });
             if (!response.ok) throw new Error('Unable to load customer discount.');
             const data = await response.json();
-            if (request.signal.aborted || discountInput.value !== '') return;
-            discountInput.value = data.defaultDiscount;
+            if (request.signal.aborted) return;
+            defaultDiscount = Number(data.defaultDiscount) || 0;
             updateSummary();
         } catch (error) {
-            if (error.name !== 'AbortError') {
-                ModernAlert.error('Could not load the customer discount. Check the discount before saving.', 'Customer discount unavailable');
-            }
+            if (error.name !== 'AbortError') document.getElementById('summaryDiscount').textContent = 'Applied when saved';
         }
-    });
-
-    function updateDiscountState() {
-        discountInput.readOnly = skipDiscount.checked;
-        discountInput.classList.toggle('schedule-input-disabled', skipDiscount.checked);
-        updateSummary();
     }
-    skipDiscount.addEventListener('change', updateDiscountState);
-    discountInput.addEventListener('input', updateSummary);
+    $(customer).on('change', loadCustomerDiscount);
+    $(terminal).on('change', updateSummary);
 
     const start = document.getElementById('PlannedStart');
     const end = document.getElementById('PlannedEnd');
@@ -176,46 +166,14 @@
             summaryServiceCount.textContent = allServiceRows.length;
         }
 
-        // Customer discount
-        const summaryDiscount = document.getElementById('summaryDiscount');
-        if (summaryDiscount) {
-            if (skipDiscount?.checked) {
-                summaryDiscount.textContent = '0%';
-            } else if (discountInput?.value) {
-                const val = parseFloat(discountInput.value);
-                summaryDiscount.textContent = isNaN(val) ? '0%' : val + '%';
-            } else {
-                summaryDiscount.textContent = '0%';
-            }
-        }
-
-        const selectedRows = allServiceRows.filter(row => row.querySelector('.js-service-select')?.value);
-        let manualCount = 0;
-        function rateSummary(selector) {
-            if (!selectedRows.length) return 'No services selected';
-            let manual = 0;
-            let found = 0;
-            selectedRows.forEach(row => {
-                const input = row.querySelector(selector);
-                if (input.value !== '') manual++;
-                else if (input.dataset.lookup === 'found') found++;
-            });
-            manualCount += manual;
-            const unchecked = selectedRows.length - manual - found;
-            return `${found} table estimate · ${manual} manual` + (unchecked ? ` · ${unchecked} unresolved` : '');
-        }
-        document.getElementById('summaryTariffRates').textContent = rateSummary('.js-tariff-rate');
-        document.getElementById('summaryBafRates').textContent = rateSummary('.js-baf-rate');
-        document.getElementById('summaryRecurringBadge').textContent = manualCount ? 'Non-recurring' : 'Recurring';
-        const summaryNotice = document.getElementById('summaryRatesNotice');
-        summaryNotice.textContent = manualCount
-            ? 'Manual rates need review. Table estimates use the planned date; final rates use actual service start.'
-            : 'Table estimates use the planned date. Final rates use actual service start.';
-        summaryNotice.classList.toggle('schedule-rate-warning', manualCount > 0);
-
         if (noTugsNotice) {
             noTugsNotice.hidden = tugCards.length > 0;
         }
+
+        document.getElementById('summaryDiscount').textContent = defaultDiscount + '%';
+        const iocDefault = terminal.selectedOptions[0]?.dataset.isIoc;
+        document.getElementById('summaryIoc').textContent = iocDefault == null ? 'Select terminal' : iocDefault === 'true' ? 'IOC' : 'Non-IOC';
+        document.getElementById('summarySbma').textContent = /^subic(?:\s|$)/i.test(port.selectedOptions[0]?.textContent.trim() || '') ? 'Enabled' : 'Disabled';
     }
 
     function updateTugOverlap(card) {
@@ -251,10 +209,12 @@
             if (servicesContainer) {
                 [...servicesContainer.querySelectorAll('.schedule-tug-card')].forEach(updateTugOverlap);
             }
+            renderTugAvailabilityPanel();
             return;
         }
         bookingState = 'loading';
         servicesContainer.querySelectorAll('.schedule-tug-card').forEach(updateTugOverlap);
+        renderTugAvailabilityPanel();
         const request = bookingRequest = new AbortController();
         const query = new URLSearchParams({
             start: start.value,
@@ -276,12 +236,143 @@
             if (servicesContainer) {
                 [...servicesContainer.querySelectorAll('.schedule-tug-card')].forEach(updateTugOverlap);
             }
+            renderTugAvailabilityPanel();
         } catch (error) {
             if (error.name === 'AbortError') return;
             bookingState = 'unchecked';
             servicesContainer.querySelectorAll('.schedule-tug-card').forEach(updateTugOverlap);
+            renderTugAvailabilityPanel();
         }
     }
+
+    const tugMetaEl = document.getElementById('formTugboatMeta');
+    const tugAvailList = document.getElementById('formTugAvailabilityList');
+    const tugAvailStatus = document.getElementById('formTugAvailabilityStatus');
+    let allTugMeta = [];
+    try {
+        allTugMeta = tugMetaEl ? JSON.parse(tugMetaEl.textContent || '[]') : [];
+    } catch {}
+
+    function getAssignedTugIdSet() {
+        if (!servicesContainer) return new Set();
+        return new Set([...servicesContainer.querySelectorAll('.js-tug-select')].map(s => String(s.value || '')).filter(Boolean));
+    }
+
+    function renderTugAvailabilityPanel() {
+        if (!tugAvailList || !tugAvailStatus) return;
+        if (bookingState === 'loading') {
+            tugAvailStatus.textContent = 'Checking window…';
+            return;
+        }
+        if (bookingState !== 'ready') {
+            tugAvailStatus.textContent = 'Set valid start/end';
+            tugAvailList.replaceChildren();
+            const p = document.createElement('p');
+            p.className = 'ui-caption ui-muted';
+            p.textContent = 'Enter planned start and end to check tugboats.';
+            tugAvailList.appendChild(p);
+            return;
+        }
+
+        const assigned = getAssignedTugIdSet();
+        const availableCompanyTugs = allTugMeta.filter(t => t.isCompanyOwned && !cachedBookings.has(String(t.id)));
+        tugAvailStatus.textContent = `${availableCompanyTugs.length} free`;
+
+        tugAvailList.replaceChildren();
+        if (availableCompanyTugs.length === 0) {
+            const empty = document.createElement('p');
+            empty.className = 'ui-caption ui-muted';
+            empty.textContent = 'No available company tugs for this window.';
+            tugAvailList.appendChild(empty);
+            return;
+        }
+
+        availableCompanyTugs.forEach(tug => {
+            const idStr = String(tug.id);
+            const isAssigned = assigned.has(idStr);
+            const row = document.createElement('button');
+            row.type = 'button';
+            row.className = 'schedule-form-tug-item' + (isAssigned ? ' is-assigned' : '');
+            row.dataset.toggleTugId = idStr;
+            row.setAttribute('aria-pressed', String(isAssigned));
+            row.title = isAssigned ? `Click to remove ${tug.name}` : `Click to assign ${tug.name}`;
+
+            const info = document.createElement('span');
+            info.className = 'schedule-form-tug-info';
+            const title = document.createElement('strong');
+            title.textContent = tug.name;
+            info.appendChild(title);
+            row.appendChild(info);
+
+            const state = document.createElement('span');
+            state.className = 'schedule-form-tug-state';
+            const icon = document.createElement('span');
+            icon.className = 'material-symbols-outlined';
+            icon.setAttribute('aria-hidden', 'true');
+            icon.textContent = isAssigned ? 'check_circle' : 'add';
+            state.appendChild(icon);
+            row.appendChild(state);
+
+            tugAvailList.appendChild(row);
+        });
+    }
+
+    if (tugAvailList) {
+        tugAvailList.addEventListener('click', async event => {
+            const btn = event.target.closest('[data-toggle-tug-id]');
+            if (!btn || !servicesContainer) return;
+            const tugId = btn.dataset.toggleTugId;
+            if (!tugId) return;
+
+            const existingCard = [...servicesContainer.querySelectorAll('.schedule-tug-card')]
+                .find(card => String(card.querySelector('.js-tug-select')?.value || '') === tugId);
+
+            if (existingCard) {
+                const hasSelectedServices = [...existingCard.querySelectorAll('.js-service-select')]
+                    .some(select => Boolean(select.value));
+                if (hasSelectedServices) {
+                    const tugName = btn.querySelector('strong')?.textContent || 'this tugboat';
+                    const result = await ModernAlert.confirm({
+                        title: `Remove ${tugName}?`,
+                        text: 'Services have already been added to this tugboat. Removing it will clear those service entries.',
+                        confirmText: 'Remove',
+                        cancelText: 'Keep',
+                        icon: 'warning'
+                    });
+                    if (!result.isConfirmed) return;
+                }
+                removeAssignment(existingCard);
+                renderTugAvailabilityPanel();
+                return;
+            }
+
+            let targetCard = [...servicesContainer.querySelectorAll('.schedule-tug-card')]
+                .find(card => !card.querySelector('.js-tug-select')?.value);
+            if (!targetCard && addTugboatBtn) {
+                addTugboatBtn.click();
+                targetCard = servicesContainer.querySelector('.schedule-tug-card:last-child');
+            }
+            const select = targetCard?.querySelector('.js-tug-select');
+            if (select) {
+                $(select).val(tugId).trigger('change');
+            }
+        });
+    }
+
+    document.querySelectorAll('[data-duration-hours]').forEach(pill => {
+        pill.addEventListener('click', () => {
+            if (!start?.value || !end) return;
+            const hours = Number(pill.dataset.durationHours);
+            const dt = new Date(start.value);
+            if (isNaN(dt.getTime()) || !hours) return;
+            dt.setHours(dt.getHours() + hours);
+            const pad = n => String(n).padStart(2, '0');
+            end.value = `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}T${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+            validateTime();
+            updateSummary();
+            refreshTugBookings();
+        });
+    });
 
     function removeAssignment(element) {
         $(element).find('.js-modern-select').each(function () {
@@ -304,67 +395,6 @@
         }
     }
 
-    function getScheduleContext() {
-        return {
-            customerId: parseInt(customer?.value || '0', 10),
-            terminalId: parseInt(terminal?.value || '0', 10),
-            date: start?.value || ''
-        };
-    }
-
-    function updateRateProvenance(row) {
-        for (const kind of ['tariff', 'baf']) {
-            const input = row.querySelector(`.js-${kind}-rate`);
-            row.querySelector(`.js-${kind}-provenance`).textContent = input.value !== ''
-                ? 'Manual rate'
-                : ({ found: 'Table estimate · planned date', missing: 'No table match', loading: 'Checking table…', error: 'Lookup unavailable' }[input.dataset.lookup] || 'Rate not checked');
-        }
-    }
-
-    async function fetchTariffAndBaf(row, serviceId) {
-        row.rateRequest?.abort();
-        const request = row.rateRequest = new AbortController();
-        const inputs = [row.querySelector('.js-tariff-rate'), row.querySelector('.js-baf-rate')];
-        const ctx = getScheduleContext();
-        const canLookup = form.dataset.rateUrl && ctx.customerId && ctx.terminalId && ctx.date && serviceId;
-        inputs.forEach(input => {
-            input.dataset.lookup = canLookup ? 'loading' : 'unchecked';
-            input.placeholder = 'From table';
-            input.readOnly = true;
-        });
-        updateRateProvenance(row);
-        updateSummary();
-        if (!canLookup) return;
-        const params = new URLSearchParams({ customerId: ctx.customerId, terminalId: ctx.terminalId, serviceId, date: ctx.date });
-        try {
-            const response = await fetch(form.dataset.rateUrl + '?' + params, { signal: request.signal });
-            if (!response.ok) throw new Error('Unable to check rates.');
-            const data = await response.json();
-            if (request.signal.aborted || !row.isConnected) return;
-            inputs.forEach((input, index) => {
-                const rate = index === 0 ? data.tariffRate : data.bafRate;
-                input.dataset.lookup = data.exists && rate != null ? 'found' : 'missing';
-                input.readOnly = input.dataset.lookup === 'found';
-                if (input.readOnly) input.value = '';
-                // Estimates stay out of Manual* fields so saving cannot turn a table rate into a manual override.
-                input.placeholder = input.dataset.lookup === 'found' ? Number(rate).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 4 }) : 'Enter manual rate';
-            });
-        } catch (error) {
-            if (error.name === 'AbortError') return;
-            inputs.forEach(input => input.dataset.lookup = 'error');
-        }
-        updateRateProvenance(row);
-        updateSummary();
-    }
-
-    function refreshAllRates() {
-        if (!servicesContainer) return;
-        servicesContainer.querySelectorAll('[data-service-row]').forEach(row => {
-            const svcSelect = row.querySelector('.js-service-select');
-            fetchTariffAndBaf(row, parseInt(svcSelect?.value || '0', 10));
-        });
-    }
-
     function addServiceRow(tugId, targetContainer) {
         if (!serviceRowTemplate) return;
         const uniqueKey = 'srv_' + tugId + '_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
@@ -375,7 +405,6 @@
         targetContainer.appendChild(newRow);
         ModernSelect.init($(newRow).find('.js-modern-select'));
         updateSummary();
-        // No auto-fetch on new row: service not yet selected
     }
 
     if (addTugboatBtn && tugboatCardTemplate && servicesContainer) {
@@ -415,32 +444,14 @@
                 updateTugBadge(card, newTugId, selectedOption);
                 updateTugOverlap(card);
                 updateSummary();
+                renderTugAvailabilityPanel();
                 return;
             }
 
             const svcSelect = e.target.closest('.js-service-select');
             if (svcSelect) {
-                const row = svcSelect.closest('[data-service-row]');
-                if (row) fetchTariffAndBaf(row, parseInt(svcSelect.value || '0', 10));
                 updateSummary();
                 return;
-            }
-
-            const bafSelect = e.target.closest('.js-baf-method');
-            if (bafSelect) {
-                const notice = bafSelect.closest('.col-baf-method')?.querySelector('.schedule-pending-notice');
-                if (notice) {
-                    notice.hidden = !(bafSelect.value === 'Lumpsum' || bafSelect.value === 'Industry');
-                }
-                updateSummary();
-                return;
-            }
-        });
-
-        servicesContainer.addEventListener('input', e => {
-            if (e.target.matches('.js-tariff-rate, .js-baf-rate')) {
-                updateRateProvenance(e.target.closest('[data-service-row]'));
-                updateSummary();
             }
         });
 
@@ -462,6 +473,7 @@
                 e.preventDefault();
                 const card = removeTugBtn.closest('.schedule-tug-card');
                 removeAssignment(card);
+                renderTugAvailabilityPanel();
                 return;
             }
 
@@ -470,6 +482,7 @@
                 e.preventDefault();
                 const row = removeSrvBtn.closest('[data-service-row]');
                 removeAssignment(row);
+                renderTugAvailabilityPanel();
                 return;
             }
         });
@@ -479,20 +492,10 @@
         end.setCustomValidity(start.value && end.value && end.value <= start.value ? 'Planned end must be after planned start.' : '');
     }
 
-    $(customer).on('change', () => {
-        refreshAllRates();
-    });
-
-    $(terminal).on('change', () => {
-        updateSummary();
-        refreshAllRates();
-    });
-
     start.addEventListener('input', () => {
         validateTime();
         updateSummary();
         refreshTugBookings();
-        refreshAllRates();
     });
 
     end.addEventListener('input', () => {
@@ -529,7 +532,6 @@
     });
 
     // Initialize summary metrics and bookings check
-    updateDiscountState();
+    loadCustomerDiscount();
     refreshTugBookings();
-    refreshAllRates();
 })();

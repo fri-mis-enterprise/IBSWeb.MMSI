@@ -47,56 +47,63 @@ namespace IBS.DataAccess.MSAP.Repository.Msap
             {
                 ProcedureEnum.CreateDispatchTicket => query.Where(u => u.CanCreateDispatchTicket),
                 ProcedureEnum.EditDispatchTicket => query.Where(u => u.CanEditDispatchTicket),
-                ProcedureEnum.DeleteDispatchTicket => query.Where(u => u.CanDeleteDispatchTicket),
-                ProcedureEnum.SetTariff => query.Where(u => u.CanSetTariff),
-                ProcedureEnum.ApproveTariff => query.Where(u => u.CanApproveTariff),
                 ProcedureEnum.CreateBilling => query.Where(u => u.CanCreateBilling),
-                ProcedureEnum.EditBilling => query.Where(u => u.CanEditBilling),
                 ProcedureEnum.DeleteBilling => query.Where(u => u.CanDeleteBilling),
-                ProcedureEnum.ReverseBilling => query.Where(u => u.CanReverseBilling),
                 ProcedureEnum.CreateCollection => query.Where(u => u.CanCreateCollection),
                 ProcedureEnum.CreateCustomerOrderSlip => query.Where(u => u.CanCreateCustomerOrderSlip),
                 ProcedureEnum.EditCustomerOrderSlip => query.Where(u => u.CanEditCustomerOrderSlip),
-                ProcedureEnum.DeleteCustomerOrderSlip => query.Where(u => u.CanDeleteCustomerOrderSlip),
-                ProcedureEnum.CloseCustomerOrderSlip => query.Where(u => u.CanCloseCustomerOrderSlip),
                 ProcedureEnum.ApproveSchedule => query.Where(u => u.CanApproveSchedule),
                 ProcedureEnum.ApproveRateUpload => query.Where(u => u.CanApproveRateUpload),
                 ProcedureEnum.ApproveFinalBilling => query.Where(u => u.CanApproveFinalBilling),
                 ProcedureEnum.AccessTreasury => query.Where(u => u.CanAccessTreasury),
-                ProcedureEnum.CreateDisbursement => query.Where(u => u.CanCreateDisbursement),
+                ProcedureEnum.RevertCollectionBanking => query.Where(u => u.CanRevertCollectionBanking),
                 ProcedureEnum.ManageMsapImport => query.Where(u => u.CanManageMsapImport),
-                ProcedureEnum.ViewInventoryReport => query.Where(u => u.CanViewInventoryReport),
+                ProcedureEnum.ManageCustomerMasterFile => query.Where(u => u.CanManageCustomerMasterFile),
+                ProcedureEnum.ManageServiceMasterFile => query.Where(u => u.CanManageServiceMasterFile),
+                ProcedureEnum.ManagePortMasterFile => query.Where(u => u.CanManagePortMasterFile),
+                ProcedureEnum.ManageTerminalMasterFile => query.Where(u => u.CanManageTerminalMasterFile),
+                ProcedureEnum.ManageVesselMasterFile => query.Where(u => u.CanManageVesselMasterFile),
+                ProcedureEnum.ManageTugboatMasterFile => query.Where(u => u.CanManageTugboatMasterFile),
+                ProcedureEnum.ManageTugboatOwnerMasterFile => query.Where(u => u.CanManageTugboatOwnerMasterFile),
+                ProcedureEnum.ManageTugMasterMasterFile => query.Where(u => u.CanManageTugMasterMasterFile),
+                ProcedureEnum.ManagePrincipalMasterFile => query.Where(u => u.CanManagePrincipalMasterFile),
+                ProcedureEnum.ManageBankAccountMasterFile => query.Where(u => u.CanManageBankAccountMasterFile),
                 ProcedureEnum.ViewMaritimeReport => query.Where(u => u.CanViewMaritimeReport),
                 _ => query.Where(u => false)
             };
 
             var userIds = await query.Select(u => u.UserId).ToListAsync(cancellationToken);
 
+            var activeUsers = (await _db.Users.AsNoTracking().Where(user => user.IsActive)
+                .Select(user => user.Id).ToListAsync(cancellationToken)).ToHashSet();
+            var sharedAdmins = (await _db.UserRoles
+                .Join(_db.Roles, userRole => userRole.RoleId, role => role.Id, (userRole, role) => new { userRole.UserId, role.Name })
+                .Where(role => role.Name == MsapRoles.Admin).Select(role => role.UserId).ToListAsync(cancellationToken)).ToHashSet();
+            var msapUsers = (await _db.UserRoles
+                .Join(_db.Roles, userRole => userRole.RoleId, role => role.Id, (userRole, role) => new { userRole.UserId, role.Name })
+                .Where(role => role.Name == MsapRoles.IdentityUserRole || role.Name == MsapRoles.IbsAndMsapUserRole)
+                .Select(role => role.UserId)
+                .ToListAsync(cancellationToken)).ToHashSet();
+
             if (procedure is ProcedureEnum.ApproveSchedule or ProcedureEnum.ApproveRateUpload or ProcedureEnum.ApproveFinalBilling)
             {
-                var activeUsers = await _db.Users.AsNoTracking().Where(user => user.IsActive)
-                    .Select(user => user.Id).ToListAsync(cancellationToken);
                 var claims = (await sharedDb.UserClaims.AsNoTracking().Where(claim => claim.ClaimType == MsapRoles.ClaimType)
                     .ToListAsync(cancellationToken)).ToLookup(claim => claim.UserId);
-                var sharedAdmins = (await _db.UserRoles
-                    .Join(_db.Roles, userRole => userRole.RoleId, role => role.Id, (userRole, role) => new { userRole.UserId, role.Name })
-                    .Where(role => role.Name == MsapRoles.Admin).Select(role => role.UserId).ToListAsync(cancellationToken)).ToHashSet();
                 var assignedUsers = userIds.ToHashSet();
                 return activeUsers.Where(id =>
                 {
-                    string? role = MsapRoles.GetRole(claims[id].Select(claim => claim.ToClaim()), sharedAdmins.Contains(id));
-                    return role is MsapRoles.Admin or MsapRoles.SuperAdmin || role == MsapRoles.User && assignedUsers.Contains(id);
+                    var role = MsapRoles.GetRole(
+                        claims[id].Select(claim => claim.ToClaim()),
+                        sharedAdmins.Contains(id),
+                        msapUsers.Contains(id));
+                    return role == MsapRoles.Admin || (role == MsapRoles.User && assignedUsers.Contains(id));
                 }).ToList();
             }
 
-            // Also include all Admins
-            var admins = await _db.UserRoles
-                .Join(_db.Roles, ur => ur.RoleId, r => r.Id, (ur, r) => new { ur, r })
-                .Where(x => x.r.Name == "Admin")
-                .Select(x => x.ur.UserId)
-                .ToListAsync(cancellationToken);
+            var validUsers = userIds.Where(id => activeUsers.Contains(id) && msapUsers.Contains(id));
+            var validAdmins = sharedAdmins.Where(id => activeUsers.Contains(id));
 
-            return userIds.Concat(admins).Distinct().ToList();
+            return validUsers.Concat(validAdmins).Distinct().ToList();
         }
     }
 }

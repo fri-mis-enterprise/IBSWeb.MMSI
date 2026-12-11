@@ -61,6 +61,8 @@ namespace IBS.Models.MSAP.MasterFile
 
         public bool CanConfirmOtherTugCharges { get; set; }
 
+        public bool CanReviewBilling { get; set; }
+
         public bool CanApproveFinalBilling { get; set; }
 
         #endregion -- MSAP Workflow --
@@ -68,6 +70,8 @@ namespace IBS.Models.MSAP.MasterFile
         #region -- Treasury --
 
         public bool CanAccessTreasury { get; set; }
+
+        public bool CanRevertCollectionBanking { get; set; }
 
         public bool CanCreateDisbursement { get; set; }
 
@@ -81,7 +85,25 @@ namespace IBS.Models.MSAP.MasterFile
 
         #region -- Master Files --
 
-        public bool CanManageMaritimeMasterFile { get; set; }
+        public bool CanManageCustomerMasterFile { get; set; }
+
+        public bool CanManageServiceMasterFile { get; set; }
+
+        public bool CanManagePortMasterFile { get; set; }
+
+        public bool CanManageTerminalMasterFile { get; set; }
+
+        public bool CanManageVesselMasterFile { get; set; }
+
+        public bool CanManageTugboatMasterFile { get; set; }
+
+        public bool CanManageTugboatOwnerMasterFile { get; set; }
+
+        public bool CanManageTugMasterMasterFile { get; set; }
+
+        public bool CanManagePrincipalMasterFile { get; set; }
+
+        public bool CanManageBankAccountMasterFile { get; set; }
 
         #endregion -- Master Files --
 

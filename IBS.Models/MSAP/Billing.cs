@@ -31,6 +31,101 @@ namespace IBS.Models.MSAP
         public int Revision { get; set; } = 1;
 
         [BindNever, JsonIgnore]
+        public int? ReviewedRevision { get; set; }
+
+        [BindNever, JsonIgnore]
+        public string? ReviewedByUserId { get; set; }
+
+        [BindNever, JsonIgnore]
+        public ApplicationUser? ReviewedByUser { get; set; }
+
+        [BindNever, JsonIgnore]
+        [Column(TypeName = "timestamp without time zone")]
+        public DateTime? ReviewedAt { get; set; }
+
+        [BindNever, JsonIgnore]
+        public string? RejectedByUserId { get; set; }
+
+        [BindNever, JsonIgnore]
+        public ApplicationUser? RejectedByUser { get; set; }
+
+        [BindNever, JsonIgnore]
+        [Column(TypeName = "timestamp without time zone")]
+        public DateTime? RejectedAt { get; set; }
+
+        [BindNever, JsonIgnore]
+        [Column(TypeName = "varchar(500)")]
+        [MaxLength(500)]
+        public string? RejectionReason { get; set; }
+
+        [BindNever, JsonIgnore]
+        [Column(TypeName = "varchar(500)")]
+        [MaxLength(500)]
+        public string? AdjustmentAttachmentUrl { get; set; }
+
+        public bool DiscountOnTariff { get; set; } = true;
+
+        public bool DiscountOnBaf { get; set; } = true;
+
+        [Column(TypeName = "varchar(20)")]
+        [MaxLength(20)]
+        public string DiscountType { get; set; } = "Percentage";
+
+        [Column(TypeName = "numeric(18,4)")]
+        public decimal FlatDiscountTariff { get; set; }
+
+        [Column(TypeName = "numeric(18,4)")]
+        public decimal FlatDiscountBaf { get; set; }
+
+        public bool IncludeSubconInDiscount { get; set; }
+
+        public int? AgencyIncentiveRepresentativeId { get; set; }
+
+        [JsonIgnore]
+        public MsapRepresentative? AgencyIncentiveRepresentative { get; set; }
+
+        [Column(TypeName = "varchar(120)")]
+        [MaxLength(120)]
+        public string? AgencyIncentiveName { get; set; }
+
+        [Column(TypeName = "varchar(20)")]
+        [MaxLength(20)]
+        public string? AgencyIncentiveMode { get; set; }
+
+        [Column(TypeName = "varchar(30)")]
+        [MaxLength(30)]
+        public string? AgencyIncentiveBase { get; set; }
+
+        [Column(TypeName = "numeric(18,4)")]
+        public decimal AgencyIncentiveRate { get; set; }
+
+        [Column(TypeName = "numeric(18,2)")]
+        public decimal AgencyIncentiveAmount { get; set; }
+
+        public int? AgentCommissionRepresentativeId { get; set; }
+
+        [JsonIgnore]
+        public MsapRepresentative? AgentCommissionRepresentative { get; set; }
+
+        [Column(TypeName = "varchar(120)")]
+        [MaxLength(120)]
+        public string? AgentCommissionName { get; set; }
+
+        [Column(TypeName = "varchar(20)")]
+        [MaxLength(20)]
+        public string? AgentCommissionMode { get; set; }
+
+        [Column(TypeName = "varchar(30)")]
+        [MaxLength(30)]
+        public string? AgentCommissionBase { get; set; }
+
+        [Column(TypeName = "numeric(18,4)")]
+        public decimal AgentCommissionRate { get; set; }
+
+        [Column(TypeName = "numeric(18,2)")]
+        public decimal AgentCommissionAmount { get; set; }
+
+        [BindNever, JsonIgnore]
         public int? ApprovedRevision { get; set; }
 
         [BindNever, JsonIgnore]
@@ -57,6 +152,9 @@ namespace IBS.Models.MSAP
 
         [NotMapped]
         public string? BafBillingNumber { get; set; }
+
+        [NotMapped]
+        public string? SuggestedBirNumber { get; set; }
 
         public bool IsUndocumented { get; set; }
 
@@ -130,6 +228,9 @@ namespace IBS.Models.MSAP
 
         public bool PrintWht { get; set; }
 
+        [Column("print_discount")]
+        public bool PrintDiscount { get; set; }
+
         public bool IsPrinted { get; set; }
 
         [Column(TypeName = "numeric(18,4)")]
@@ -140,6 +241,10 @@ namespace IBS.Models.MSAP
 
         [StringLength(15)]
         public string? Terms { get; set; }
+
+        [Column("remarks")]
+        [StringLength(500)]
+        public string? Remarks { get; set; }
 
         [Column("billing_year")]
         public int Year { get; set; }
@@ -167,6 +272,9 @@ namespace IBS.Models.MSAP
         #endregion
 
         #region ---Select Lists---
+
+        [NotMapped]
+        public List<SelectListItem>? PaymentTerms { get; set; }
 
         [NotMapped]
         public List<SelectListItem>? Customers { get; set; }
@@ -217,6 +325,10 @@ namespace IBS.Models.MSAP
         [Column("unpost_remarks")]
         public string? UnpostRemarks { get; set; }
 
+        [Column(TypeName = "varchar(20)")]
+        [MaxLength(20)]
+        public string? PeriodStatus { get; set; }
+
         [NotMapped]
         public List<SelectListItem>? CustomerPrincipal { get; set; }
 
@@ -226,6 +338,34 @@ namespace IBS.Models.MSAP
         public bool IsMonthClosed { get; set; }
 
         [NotMapped]
+        [Range(typeof(decimal), "0", "100")]
+        public decimal? CosDiscountPercent { get; set; }
+
+        [NotMapped]
+        public bool SkipCosDiscount { get; set; }
+
+        [NotMapped]
+        public bool? SbmaEnabled { get; set; }
+
+        [NotMapped]
+        public bool CanDiscard { get; set; }
+
+        [NotMapped]
         public string? DispatchTicketNumbers { get; set; }
+
+        [NotMapped]
+        public List<BillingTicketBasisInput> TicketBasisOverrides { get; set; } = [];
+
+        [NotMapped]
+        public List<MsapFieldChange> PendingBasisDiffs { get; set; } = [];
+    }
+
+    public class BillingTicketBasisInput
+    {
+        public int DispatchTicketId { get; set; }
+
+        public string? DispatchChargeType { get; set; }
+
+        public string? BAFChargeType { get; set; }
     }
 }

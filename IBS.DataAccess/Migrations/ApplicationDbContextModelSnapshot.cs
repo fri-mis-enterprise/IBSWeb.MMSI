@@ -17,7 +17,7 @@ namespace IBS.DataAccess.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.6")
+                .HasAnnotation("ProductVersion", "10.0.13")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -527,6 +527,10 @@ namespace IBS.DataAccess.Migrations
                         .HasColumnType("timestamp without time zone")
                         .HasColumnName("voided_date");
 
+                    b.Property<int?>("WorkspaceTugboatId")
+                        .HasColumnType("integer")
+                        .HasColumnName("workspace_tugboat_id");
+
                     b.HasKey("CheckVoucherHeaderId")
                         .HasName("pk_filpride_check_voucher_headers");
 
@@ -542,6 +546,9 @@ namespace IBS.DataAccess.Migrations
 
                     b.HasIndex("SupplierId")
                         .HasDatabaseName("ix_filpride_check_voucher_headers_supplier_id");
+
+                    b.HasIndex("WorkspaceTugboatId")
+                        .HasDatabaseName("ix_filpride_check_voucher_headers_workspace_tugboat_id");
 
                     b.ToTable("filpride_check_voucher_headers", (string)null);
                 });
@@ -731,6 +738,10 @@ namespace IBS.DataAccess.Migrations
                         .HasColumnType("timestamp without time zone")
                         .HasColumnName("voided_date");
 
+                    b.Property<int?>("WorkspaceTugboatId")
+                        .HasColumnType("integer")
+                        .HasColumnName("workspace_tugboat_id");
+
                     b.HasKey("JournalVoucherHeaderId")
                         .HasName("pk_filpride_journal_voucher_headers");
 
@@ -744,7 +755,83 @@ namespace IBS.DataAccess.Migrations
                         .IsUnique()
                         .HasDatabaseName("ix_filpride_journal_voucher_headers_journal_voucher_header_no");
 
+                    b.HasIndex("WorkspaceTugboatId")
+                        .HasDatabaseName("ix_filpride_journal_voucher_headers_workspace_tugboat_id");
+
                     b.ToTable("filpride_journal_voucher_headers", (string)null);
+                });
+
+            modelBuilder.Entity("IBS.Models.Filpride.AccountsPayable.FilprideMsapCommissionPayment", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("BillingNumber")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("billing_number");
+
+                    b.Property<int>("BillingRevision")
+                        .HasColumnType("integer")
+                        .HasColumnName("billing_revision");
+
+                    b.Property<string>("Category")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasColumnName("category");
+
+                    b.Property<int>("CheckVoucherHeaderId")
+                        .HasColumnType("integer")
+                        .HasColumnName("check_voucher_header_id");
+
+                    b.Property<decimal>("GrossAmount")
+                        .HasColumnType("numeric(18,4)")
+                        .HasColumnName("gross_amount");
+
+                    b.Property<int>("MsapBillingId")
+                        .HasColumnType("integer")
+                        .HasColumnName("msap_billing_id");
+
+                    b.Property<DateTime?>("ReleasedAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("released_at");
+
+                    b.Property<int>("RepresentativeId")
+                        .HasColumnType("integer")
+                        .HasColumnName("representative_id");
+
+                    b.Property<string>("SourceSnapshot")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("source_snapshot");
+
+                    b.Property<decimal>("WithholdingAmount")
+                        .HasColumnType("numeric(18,4)")
+                        .HasColumnName("withholding_amount");
+
+                    b.HasKey("Id")
+                        .HasName("pk_filpride_msap_commission_payments");
+
+                    b.HasIndex("CheckVoucherHeaderId")
+                        .HasDatabaseName("ix_filpride_msap_commission_payments_check_voucher_header_id");
+
+                    b.HasIndex("MsapBillingId", "Category")
+                        .IsUnique()
+                        .HasDatabaseName("ix_filpride_msap_commission_payments_msap_billing_id_category")
+                        .HasFilter("released_at IS NULL");
+
+                    b.ToTable("filpride_msap_commission_payments", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_msap_commission_payment_amounts", "gross_amount > 0 AND withholding_amount >= 0 AND withholding_amount < gross_amount");
+
+                            t.HasCheckConstraint("ck_msap_commission_payment_category", "category IN ('AgencyIncentive', 'AgentCommission')");
+                        });
                 });
 
             modelBuilder.Entity("IBS.Models.Filpride.AccountsPayable.FilprideMultipleCheckVoucherPayment", b =>
@@ -985,6 +1072,10 @@ namespace IBS.DataAccess.Migrations
                         .HasColumnType("timestamp without time zone")
                         .HasColumnName("voided_date");
 
+                    b.Property<int?>("WorkspaceTugboatId")
+                        .HasColumnType("integer")
+                        .HasColumnName("workspace_tugboat_id");
+
                     b.HasKey("PurchaseOrderId")
                         .HasName("pk_filpride_purchase_orders");
 
@@ -1003,6 +1094,9 @@ namespace IBS.DataAccess.Migrations
 
                     b.HasIndex("SupplierId")
                         .HasDatabaseName("ix_filpride_purchase_orders_supplier_id");
+
+                    b.HasIndex("WorkspaceTugboatId")
+                        .HasDatabaseName("ix_filpride_purchase_orders_workspace_tugboat_id");
 
                     b.ToTable("filpride_purchase_orders", (string)null);
                 });
@@ -1190,6 +1284,10 @@ namespace IBS.DataAccess.Migrations
                         .HasColumnType("character varying(50)")
                         .HasColumnName("withdrawal_certificate");
 
+                    b.Property<int?>("WorkspaceTugboatId")
+                        .HasColumnType("integer")
+                        .HasColumnName("workspace_tugboat_id");
+
                     b.HasKey("ReceivingReportId")
                         .HasName("pk_filpride_receiving_reports");
 
@@ -1206,7 +1304,122 @@ namespace IBS.DataAccess.Migrations
                         .IsUnique()
                         .HasDatabaseName("ix_filpride_receiving_reports_receiving_report_no");
 
+                    b.HasIndex("WorkspaceTugboatId")
+                        .HasDatabaseName("ix_filpride_receiving_reports_workspace_tugboat_id");
+
                     b.ToTable("filpride_receiving_reports", (string)null);
+                });
+
+            modelBuilder.Entity("IBS.Models.Filpride.AccountsPayable.FilprideTugboatPayment", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("ChargeRevision")
+                        .HasColumnType("integer")
+                        .HasColumnName("charge_revision");
+
+                    b.Property<int>("CheckVoucherHeaderId")
+                        .HasColumnType("integer")
+                        .HasColumnName("check_voucher_header_id");
+
+                    b.Property<decimal>("GrossAmount")
+                        .HasColumnType("numeric(18,4)")
+                        .HasColumnName("gross_amount");
+
+                    b.Property<int?>("LiabilityJournalVoucherId")
+                        .HasColumnType("integer")
+                        .HasColumnName("liability_journal_voucher_id");
+
+                    b.Property<string>("LiabilitySnapshot")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("liability_snapshot");
+
+                    b.Property<int>("OtherTugChargeId")
+                        .HasColumnType("integer")
+                        .HasColumnName("other_tug_charge_id");
+
+                    b.Property<string>("ProviderReference")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("provider_reference");
+
+                    b.Property<DateTime?>("ReleasedAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("released_at");
+
+                    b.Property<string>("SourceSnapshot")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("source_snapshot");
+
+                    b.Property<int>("TugboatOwnerId")
+                        .HasColumnType("integer")
+                        .HasColumnName("tugboat_owner_id");
+
+                    b.Property<decimal>("WithholdingAmount")
+                        .HasColumnType("numeric(18,4)")
+                        .HasColumnName("withholding_amount");
+
+                    b.HasKey("Id")
+                        .HasName("pk_filpride_tugboat_payments");
+
+                    b.HasIndex("CheckVoucherHeaderId")
+                        .HasDatabaseName("ix_filpride_tugboat_payments_check_voucher_header_id");
+
+                    b.HasIndex("LiabilityJournalVoucherId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_filpride_tugboat_payments_liability_journal_voucher_id")
+                        .HasFilter("released_at IS NULL");
+
+                    b.HasIndex("OtherTugChargeId")
+                        .HasDatabaseName("ix_filpride_tugboat_payments_other_tug_charge_id");
+
+                    b.ToTable("filpride_tugboat_payments", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_tugboat_payment_amounts", "gross_amount > 0 AND withholding_amount >= 0 AND withholding_amount < gross_amount");
+                        });
+                });
+
+            modelBuilder.Entity("IBS.Models.Filpride.AccountsPayable.FilprideTugboatPaymentAllocation", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("OtherTugChargeLineId")
+                        .HasColumnType("integer")
+                        .HasColumnName("other_tug_charge_line_id");
+
+                    b.Property<DateTime?>("ReleasedAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("released_at");
+
+                    b.Property<int>("TugboatPaymentId")
+                        .HasColumnType("integer")
+                        .HasColumnName("tugboat_payment_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_filpride_tugboat_payment_allocations");
+
+                    b.HasIndex("OtherTugChargeLineId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_filpride_tugboat_payment_allocations_other_tug_charge_line_")
+                        .HasFilter("released_at IS NULL");
+
+                    b.HasIndex("TugboatPaymentId")
+                        .HasDatabaseName("ix_filpride_tugboat_payment_allocations_tugboat_payment_id");
+
+                    b.ToTable("filpride_tugboat_payment_allocations", (string)null);
                 });
 
             modelBuilder.Entity("IBS.Models.Filpride.AccountsReceivable.FilprideCollectionReceipt", b =>
@@ -1496,6 +1709,10 @@ namespace IBS.DataAccess.Migrations
                         .HasColumnType("numeric(18,4)")
                         .HasColumnName("wvat");
 
+                    b.Property<int?>("WorkspaceTugboatId")
+                        .HasColumnType("integer")
+                        .HasColumnName("workspace_tugboat_id");
+
                     b.HasKey("CollectionReceiptId")
                         .HasName("pk_filpride_collection_receipts");
 
@@ -1517,6 +1734,9 @@ namespace IBS.DataAccess.Migrations
 
                     b.HasIndex("TransactionDate")
                         .HasDatabaseName("ix_filpride_collection_receipts_transaction_date");
+
+                    b.HasIndex("WorkspaceTugboatId")
+                        .HasDatabaseName("ix_filpride_collection_receipts_workspace_tugboat_id");
 
                     b.ToTable("filpride_collection_receipts", (string)null);
                 });
@@ -1635,6 +1855,14 @@ namespace IBS.DataAccess.Migrations
                         .HasColumnType("numeric(18,4)")
                         .HasColumnName("current_and_previous_amount");
 
+                    b.Property<decimal>("CwVatAmount")
+                        .HasColumnType("numeric(18,4)")
+                        .HasColumnName("cw_vat_amount");
+
+                    b.Property<decimal>("CwtAmount")
+                        .HasColumnType("numeric(18,4)")
+                        .HasColumnName("cwt_amount");
+
                     b.Property<string>("Description")
                         .IsRequired()
                         .HasMaxLength(1000)
@@ -1715,6 +1943,10 @@ namespace IBS.DataAccess.Migrations
                         .HasColumnType("timestamp without time zone")
                         .HasColumnName("voided_date");
 
+                    b.Property<int?>("WorkspaceTugboatId")
+                        .HasColumnType("integer")
+                        .HasColumnName("workspace_tugboat_id");
+
                     b.HasKey("CreditMemoId")
                         .HasName("pk_filpride_credit_memos");
 
@@ -1730,6 +1962,9 @@ namespace IBS.DataAccess.Migrations
 
                     b.HasIndex("TransactionDate")
                         .HasDatabaseName("ix_filpride_credit_memos_transaction_date");
+
+                    b.HasIndex("WorkspaceTugboatId")
+                        .HasDatabaseName("ix_filpride_credit_memos_workspace_tugboat_id");
 
                     b.ToTable("filpride_credit_memos", (string)null);
                 });
@@ -1782,6 +2017,14 @@ namespace IBS.DataAccess.Migrations
                     b.Property<decimal>("CurrentAndPreviousAmount")
                         .HasColumnType("numeric(18,4)")
                         .HasColumnName("current_and_previous_amount");
+
+                    b.Property<decimal>("CwVatAmount")
+                        .HasColumnType("numeric(18,4)")
+                        .HasColumnName("cw_vat_amount");
+
+                    b.Property<decimal>("CwtAmount")
+                        .HasColumnType("numeric(18,4)")
+                        .HasColumnName("cwt_amount");
 
                     b.Property<decimal>("DebitAmount")
                         .HasColumnType("numeric(18,4)")
@@ -1873,6 +2116,10 @@ namespace IBS.DataAccess.Migrations
                         .HasColumnType("timestamp without time zone")
                         .HasColumnName("voided_date");
 
+                    b.Property<int?>("WorkspaceTugboatId")
+                        .HasColumnType("integer")
+                        .HasColumnName("workspace_tugboat_id");
+
                     b.HasKey("DebitMemoId")
                         .HasName("pk_filpride_debit_memos");
 
@@ -1888,6 +2135,9 @@ namespace IBS.DataAccess.Migrations
 
                     b.HasIndex("TransactionDate")
                         .HasDatabaseName("ix_filpride_debit_memos_transaction_date");
+
+                    b.HasIndex("WorkspaceTugboatId")
+                        .HasDatabaseName("ix_filpride_debit_memos_workspace_tugboat_id");
 
                     b.ToTable("filpride_debit_memos", (string)null);
                 });
@@ -2102,6 +2352,10 @@ namespace IBS.DataAccess.Migrations
                         .HasColumnType("numeric(18,4)")
                         .HasColumnName("wvat");
 
+                    b.Property<int?>("WorkspaceTugboatId")
+                        .HasColumnType("integer")
+                        .HasColumnName("workspace_tugboat_id");
+
                     b.HasKey("Id")
                         .HasName("pk_filpride_provisional_receipts");
 
@@ -2126,6 +2380,9 @@ namespace IBS.DataAccess.Migrations
 
                     b.HasIndex("TransactionDate")
                         .HasDatabaseName("ix_filpride_provisional_receipts_transaction_date");
+
+                    b.HasIndex("WorkspaceTugboatId")
+                        .HasDatabaseName("ix_filpride_provisional_receipts_workspace_tugboat_id");
 
                     b.ToTable("filpride_provisional_receipts", (string)null);
                 });
@@ -2332,6 +2589,10 @@ namespace IBS.DataAccess.Migrations
                         .HasColumnType("timestamp without time zone")
                         .HasColumnName("voided_date");
 
+                    b.Property<int?>("WorkspaceTugboatId")
+                        .HasColumnType("integer")
+                        .HasColumnName("workspace_tugboat_id");
+
                     b.HasKey("SalesInvoiceId")
                         .HasName("pk_filpride_sales_invoices");
 
@@ -2353,6 +2614,9 @@ namespace IBS.DataAccess.Migrations
                     b.HasIndex("SalesInvoiceNo")
                         .IsUnique()
                         .HasDatabaseName("ix_filpride_sales_invoices_sales_invoice_no");
+
+                    b.HasIndex("WorkspaceTugboatId")
+                        .HasDatabaseName("ix_filpride_sales_invoices_workspace_tugboat_id");
 
                     b.ToTable("filpride_sales_invoices", (string)null);
                 });
@@ -2563,6 +2827,10 @@ namespace IBS.DataAccess.Migrations
                         .HasColumnType("timestamp without time zone")
                         .HasColumnName("voided_date");
 
+                    b.Property<int?>("WorkspaceTugboatId")
+                        .HasColumnType("integer")
+                        .HasColumnName("workspace_tugboat_id");
+
                     b.HasKey("ServiceInvoiceId")
                         .HasName("pk_filpride_service_invoices");
 
@@ -2581,6 +2849,9 @@ namespace IBS.DataAccess.Migrations
                     b.HasIndex("ServiceInvoiceNo")
                         .IsUnique()
                         .HasDatabaseName("ix_filpride_service_invoices_service_invoice_no");
+
+                    b.HasIndex("WorkspaceTugboatId")
+                        .HasDatabaseName("ix_filpride_service_invoices_workspace_tugboat_id");
 
                     b.ToTable("filpride_service_invoices", (string)null);
                 });
@@ -2709,6 +2980,10 @@ namespace IBS.DataAccess.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("sub_account_type");
 
+                    b.Property<int?>("WorkspaceTugboatId")
+                        .HasColumnType("integer")
+                        .HasColumnName("workspace_tugboat_id");
+
                     b.HasKey("GeneralLedgerBookId")
                         .HasName("pk_filpride_general_ledger_books");
 
@@ -2717,6 +2992,9 @@ namespace IBS.DataAccess.Migrations
 
                     b.HasIndex("Reference")
                         .HasDatabaseName("ix_filpride_general_ledger_books_reference");
+
+                    b.HasIndex("WorkspaceTugboatId", "Date")
+                        .HasDatabaseName("ix_filpride_general_ledger_books_workspace_tugboat_id_date");
 
                     b.ToTable("filpride_general_ledger_books", (string)null);
                 });
@@ -2882,6 +3160,10 @@ namespace IBS.DataAccess.Migrations
                         .HasColumnType("date")
                         .HasColumnName("period_start_date");
 
+                    b.Property<int?>("WorkspaceTugboatId")
+                        .HasColumnType("integer")
+                        .HasColumnName("workspace_tugboat_id");
+
                     b.HasKey("Id")
                         .HasName("pk_filpride_gl_period_balances");
 
@@ -2955,6 +3237,10 @@ namespace IBS.DataAccess.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("sub_account_type");
 
+                    b.Property<int?>("WorkspaceTugboatId")
+                        .HasColumnType("integer")
+                        .HasColumnName("workspace_tugboat_id");
+
                     b.HasKey("Id")
                         .HasName("pk_filpride_gl_sub_account_balances");
 
@@ -2994,6 +3280,10 @@ namespace IBS.DataAccess.Migrations
                     b.Property<decimal>("PriorPeriodAdjustment")
                         .HasColumnType("numeric(18, 4)")
                         .HasColumnName("prior_period_adjustment");
+
+                    b.Property<int?>("WorkspaceTugboatId")
+                        .HasColumnType("integer")
+                        .HasColumnName("workspace_tugboat_id");
 
                     b.Property<int>("Year")
                         .HasColumnType("integer")
@@ -3553,6 +3843,10 @@ namespace IBS.DataAccess.Migrations
                         .HasColumnType("character varying(20)")
                         .HasColumnName("vat_type");
 
+                    b.Property<int?>("WorkspaceTugboatId")
+                        .HasColumnType("integer")
+                        .HasColumnName("workspace_tugboat_id");
+
                     b.HasKey("CustomerOrderSlipId")
                         .HasName("pk_filpride_customer_order_slips");
 
@@ -3583,6 +3877,9 @@ namespace IBS.DataAccess.Migrations
 
                     b.HasIndex("SupplierId")
                         .HasDatabaseName("ix_filpride_customer_order_slips_supplier_id");
+
+                    b.HasIndex("WorkspaceTugboatId")
+                        .HasDatabaseName("ix_filpride_customer_order_slips_workspace_tugboat_id");
 
                     b.ToTable("filpride_customer_order_slips", (string)null);
                 });
@@ -3807,6 +4104,10 @@ namespace IBS.DataAccess.Migrations
                         .HasColumnType("timestamp without time zone")
                         .HasColumnName("voided_date");
 
+                    b.Property<int?>("WorkspaceTugboatId")
+                        .HasColumnType("integer")
+                        .HasColumnName("workspace_tugboat_id");
+
                     b.HasKey("DeliveryReceiptId")
                         .HasName("pk_filpride_delivery_receipts");
 
@@ -3837,6 +4138,9 @@ namespace IBS.DataAccess.Migrations
 
                     b.HasIndex("PurchaseOrderId")
                         .HasDatabaseName("ix_filpride_delivery_receipts_purchase_order_id");
+
+                    b.HasIndex("WorkspaceTugboatId")
+                        .HasDatabaseName("ix_filpride_delivery_receipts_workspace_tugboat_id");
 
                     b.ToTable("filpride_delivery_receipts", (string)null);
                 });
@@ -5520,6 +5824,18 @@ namespace IBS.DataAccess.Migrations
                     b.Navigation("CheckVoucherHeader");
                 });
 
+            modelBuilder.Entity("IBS.Models.Filpride.AccountsPayable.FilprideMsapCommissionPayment", b =>
+                {
+                    b.HasOne("IBS.Models.Filpride.AccountsPayable.FilprideCheckVoucherHeader", "Voucher")
+                        .WithMany("MsapCommissionPayments")
+                        .HasForeignKey("CheckVoucherHeaderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_filpride_msap_commission_payments_filpride_check_voucher_he");
+
+                    b.Navigation("Voucher");
+                });
+
             modelBuilder.Entity("IBS.Models.Filpride.AccountsPayable.FilprideMultipleCheckVoucherPayment", b =>
                 {
                     b.HasOne("IBS.Models.Filpride.AccountsPayable.FilprideCheckVoucherHeader", "CheckVoucherHeaderInvoice")
@@ -5597,6 +5913,38 @@ namespace IBS.DataAccess.Migrations
                     b.Navigation("DeliveryReceipt");
 
                     b.Navigation("PurchaseOrder");
+                });
+
+            modelBuilder.Entity("IBS.Models.Filpride.AccountsPayable.FilprideTugboatPayment", b =>
+                {
+                    b.HasOne("IBS.Models.Filpride.AccountsPayable.FilprideCheckVoucherHeader", "Voucher")
+                        .WithMany("TugboatPayments")
+                        .HasForeignKey("CheckVoucherHeaderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_filpride_tugboat_payments_filpride_check_voucher_headers_ch");
+
+                    b.HasOne("IBS.Models.Filpride.AccountsPayable.FilprideJournalVoucherHeader", "LiabilityJournalVoucher")
+                        .WithMany()
+                        .HasForeignKey("LiabilityJournalVoucherId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_filpride_tugboat_payments_filpride_journal_voucher_headers_");
+
+                    b.Navigation("LiabilityJournalVoucher");
+
+                    b.Navigation("Voucher");
+                });
+
+            modelBuilder.Entity("IBS.Models.Filpride.AccountsPayable.FilprideTugboatPaymentAllocation", b =>
+                {
+                    b.HasOne("IBS.Models.Filpride.AccountsPayable.FilprideTugboatPayment", "Payment")
+                        .WithMany("Allocations")
+                        .HasForeignKey("TugboatPaymentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_filpride_tugboat_payment_allocations_filpride_tugboat_payme");
+
+                    b.Navigation("Payment");
                 });
 
             modelBuilder.Entity("IBS.Models.Filpride.AccountsReceivable.FilprideCollectionReceipt", b =>
@@ -6279,6 +6627,10 @@ namespace IBS.DataAccess.Migrations
             modelBuilder.Entity("IBS.Models.Filpride.AccountsPayable.FilprideCheckVoucherHeader", b =>
                 {
                     b.Navigation("Details");
+
+                    b.Navigation("MsapCommissionPayments");
+
+                    b.Navigation("TugboatPayments");
                 });
 
             modelBuilder.Entity("IBS.Models.Filpride.AccountsPayable.FilprideJournalVoucherHeader", b =>
@@ -6291,6 +6643,11 @@ namespace IBS.DataAccess.Migrations
                     b.Navigation("ActualPrices");
 
                     b.Navigation("ReceivingReports");
+                });
+
+            modelBuilder.Entity("IBS.Models.Filpride.AccountsPayable.FilprideTugboatPayment", b =>
+                {
+                    b.Navigation("Allocations");
                 });
 
             modelBuilder.Entity("IBS.Models.Filpride.AccountsReceivable.FilprideCollectionReceipt", b =>

@@ -23,6 +23,7 @@ namespace IBS.Models.MSAP.ViewModels
         public bool CanCreateBilling { get; set; }
         public bool CanCreateCollection { get; set; }
         public bool CanApproveSchedule { get; set; }
+        public bool CanReviewBilling { get; set; }
         public bool CanApproveBilling { get; set; }
         public bool CanApproveRates { get; set; }
         public bool CanManageRates { get; set; }
@@ -43,6 +44,9 @@ namespace IBS.Models.MSAP.ViewModels
         public List<VesselSchedule> MissingTicketSchedules { get; set; } = [];
         public int PendingCalculationCount { get; set; }
         public List<DispatchTicket> PendingCalculationTickets { get; set; } = [];
+        public int RatePendingCount { get; set; }
+        public int RatePendingOverdueCount { get; set; }
+        public List<RatePendingItemViewModel> RatePendingItems { get; set; } = [];
         public decimal KnownUnbilledCharges { get; set; }
         public decimal OutstandingBalance { get; set; }
         public Dictionary<string, int> BankingCounts { get; set; } = [];

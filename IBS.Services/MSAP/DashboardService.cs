@@ -1,5 +1,6 @@
 using System.Text.Json;
 using IBS.DataAccess.MSAP.Data;
+using IBS.DataAccess.MSAP.Repository.Msap;
 using IBS.Models.MSAP.Enums;
 using IBS.Models.MSAP.ViewModels;
 using IBS.Services.MSAP.AccessControl;
@@ -29,12 +30,18 @@ namespace IBS.Services.MSAP
             model.CanCreateBilling = await access.HasAccessAsync(userId, ProcedureEnum.CreateBilling);
             model.CanCreateCollection = await access.HasAccessAsync(userId, ProcedureEnum.CreateCollection);
             model.CanApproveSchedule = await access.HasAccessAsync(userId, ProcedureEnum.ApproveSchedule);
+            model.CanReviewBilling = await access.HasAccessAsync(userId, ProcedureEnum.ReviewBilling);
             model.CanApproveBilling = await access.HasAccessAsync(userId, ProcedureEnum.ApproveFinalBilling);
             model.CanApproveRates = await access.HasAccessAsync(userId, ProcedureEnum.ApproveRateUpload);
             model.CanManageRates = await access.HasAccessAsync(userId, ProcedureEnum.ManageRates);
             model.CanViewRates = await access.HasAccessAsync(userId, ProcedureEnum.ViewRates);
             model.CanViewReports = await access.HasAccessAsync(userId, ProcedureEnum.ViewMaritimeReport);
-            model.CanManageReferences = await access.HasAccessAsync(userId, ProcedureEnum.ManageMaritimeMasterFile);
+            model.CanManageReferences = await access.HasAnyAccessAsync(userId,
+                ProcedureEnum.ManageCustomerMasterFile, ProcedureEnum.ManageServiceMasterFile,
+                ProcedureEnum.ManagePortMasterFile, ProcedureEnum.ManageTerminalMasterFile,
+                ProcedureEnum.ManageVesselMasterFile, ProcedureEnum.ManageTugboatMasterFile,
+                ProcedureEnum.ManageTugboatOwnerMasterFile, ProcedureEnum.ManageTugMasterMasterFile,
+                ProcedureEnum.ManagePrincipalMasterFile, ProcedureEnum.ManageBankAccountMasterFile);
             model.CanManageOtherTugCharges = await access.HasAccessAsync(userId, ProcedureEnum.ManageOtherTugCharges);
             model.CanConfirmOtherTugCharges = await access.HasAccessAsync(userId, ProcedureEnum.ConfirmOtherTugCharges);
             model.CanReadCos = await access.HasAccessAsync(userId, ProcedureEnum.ViewOperations);
@@ -42,14 +49,14 @@ namespace IBS.Services.MSAP
                 ProcedureEnum.EditCustomerOrderSlip, ProcedureEnum.ApproveSchedule, ProcedureEnum.CreateDispatchTicket,
                 ProcedureEnum.EditDispatchTicket, ProcedureEnum.ViewMaritimeReport);
             model.CanFollowUpTickets = await access.HasAnyAccessAsync(userId, ProcedureEnum.CreateDispatchTicket,
-                ProcedureEnum.EditDispatchTicket, ProcedureEnum.ViewMaritimeReport);
-            model.CanViewBilling = await access.HasAnyAccessAsync(userId, ProcedureEnum.CreateBilling, ProcedureEnum.EditBilling,
-                ProcedureEnum.DeleteBilling, ProcedureEnum.ApproveFinalBilling, ProcedureEnum.ViewMaritimeReport);
+                ProcedureEnum.EditDispatchTicket);
+            model.CanViewBilling = await access.HasAnyAccessAsync(userId, ProcedureEnum.CreateBilling,
+                ProcedureEnum.DeleteBilling, ProcedureEnum.ReviewBilling, ProcedureEnum.ApproveFinalBilling, ProcedureEnum.ViewMaritimeReport);
             model.CanViewCollections = await access.HasAnyAccessAsync(userId, ProcedureEnum.CreateCollection,
                 ProcedureEnum.AccessTreasury, ProcedureEnum.ViewMaritimeReport);
             model.CanViewBanking = await access.HasAnyAccessAsync(userId, ProcedureEnum.AccessTreasury, ProcedureEnum.ViewMaritimeReport);
             model.CanReviewCalculations = await access.HasAnyAccessAsync(userId, ProcedureEnum.EditDispatchTicket,
-                ProcedureEnum.CreateBilling, ProcedureEnum.EditBilling, ProcedureEnum.ApproveFinalBilling,
+                ProcedureEnum.CreateBilling, ProcedureEnum.ReviewBilling, ProcedureEnum.ApproveFinalBilling,
                 ProcedureEnum.ManageRates, ProcedureEnum.ApproveRateUpload, ProcedureEnum.ViewMaritimeReport);
             model.CanViewFinance = model.CanViewBilling || model.CanViewCollections;
         }
@@ -80,11 +87,17 @@ namespace IBS.Services.MSAP
                     model.ScheduleReviews = await reviews.CountAsync(ct);
                     model.ScheduleReapprovals = await reviews.CountAsync(s => s.ApprovedRevision != null, ct);
                     model.ScheduleReviewItems = await reviews.Include(s => s.Customer).Include(s => s.Vessel)
-                        .OrderBy(s => s.CreatedDate).ThenBy(s => s.VesselScheduleId).Take(6).ToListAsync(ct);
+                        .OrderByDescending(s => s.ApprovedRevision != null)
+                        .ThenBy(s => s.CreatedDate)
+                        .ThenBy(s => s.VesselScheduleId)
+                        .Take(6)
+                        .ToListAsync(ct);
                 }
-                if (model.CanApproveBilling)
+                if (model.CanReviewBilling || model.CanApproveBilling)
                 {
-                    var reviews = bills.Where(b => b.Status == MsapConstants.BillingStatus.ForPosting);
+                    var reviews = bills.Where(b =>
+                        (model.CanReviewBilling && b.Status == MsapConstants.BillingStatus.ForPosting) ||
+                        (model.CanApproveBilling && b.Status == MsapConstants.BillingStatus.Reviewed));
                     model.ForPosting = await reviews.CountAsync(ct);
                     model.BillingReviewItems = await reviews.Include(b => b.Customer).Include(b => b.Vessel).Include(b => b.BafBilling)
                         .OrderBy(b => b.CreatedDate).ThenBy(b => b.MsapBillingId).Take(6).ToListAsync(ct);
@@ -136,16 +149,52 @@ namespace IBS.Services.MSAP
                 }
                 if (model.CanReviewCalculations)
                 {
-                    var pending = tickets.Where(t => t.BillingId == null && t.Status == MsapConstants.DispatchTicketStatus.CalculationPending);
+                    var pending = tickets.Where(t => t.BillingId == null && t.Status == MsapConstants.DispatchTicketStatus.AwaitingRate);
                     model.PendingCalculationCount = await pending.Select(t => t.CustomerOrderSlipId).Where(id => id != null).Distinct().CountAsync(ct);
                     model.PendingCalculationTickets = await pending.Include(t => t.CustomerOrderSlip).Include(t => t.ExpectedServiceEntry)
                         .Include(t => t.Customer).Include(t => t.Terminal).Include(t => t.Service)
                         .OrderBy(t => t.CustomerOrderSlipId).ThenBy(t => t.DispatchTicketId).Take(6).ToListAsync(ct);
                 }
+                if (model.CanApproveSchedule || model.CanManageRates || model.CanViewRates || model.CanReviewCalculations)
+                {
+                    var pendingRatesQuery = tickets.Where(t => t.BillingId == null && t.Status == MsapConstants.DispatchTicketStatus.AwaitingRate);
+                    var overdueCutoff = model.UpdatedAt.AddHours(-24);
+                    model.RatePendingCount = await pendingRatesQuery.CountAsync(ct);
+                    model.RatePendingOverdueCount = await pendingRatesQuery.CountAsync(t => t.CreatedDate <= overdueCutoff, ct);
+
+                    var pendingList = await pendingRatesQuery
+                        .Include(t => t.CustomerOrderSlip).Include(t => t.ExpectedServiceEntry)
+                        .Include(t => t.Customer).Include(t => t.Terminal).Include(t => t.Service).Include(t => t.Tugboat).Include(t => t.Vessel)
+                        .OrderBy(t => t.CreatedDate).Take(15).ToListAsync(ct);
+
+                    var rateItems = new List<RatePendingItemViewModel>();
+                    foreach (var pt in pendingList)
+                    {
+                        var hours = (model.UpdatedAt - pt.CreatedDate).TotalHours;
+                        rateItems.Add(new RatePendingItemViewModel
+                        {
+                            ScheduleId = pt.ExpectedServiceEntry?.VesselScheduleId ?? 0,
+                            EntryId = pt.VesselScheduleServiceEntryId ?? 0,
+                            CustomerOrderSlipId = pt.CustomerOrderSlipId,
+                            CustomerName = pt.Customer?.CustomerName ?? "Unknown Customer",
+                            VesselName = pt.Vessel?.VesselName ?? "Unknown Vessel",
+                            TugboatName = pt.Tugboat?.TugboatName ?? "Unassigned Tug",
+                            ServiceName = pt.Service?.ServiceName ?? "Towage",
+                            TerminalName = pt.Terminal?.TerminalName ?? "Terminal pending",
+                            PlannedDate = pt.Date.ToDateTime(TimeOnly.MinValue),
+                            CreatedDate = pt.CreatedDate,
+                            HoursPending = Math.Round(hours, 1),
+                            DispatchTicketId = pt.DispatchTicketId,
+                            DispatchNumber = pt.DispatchNumber
+                        });
+                    }
+
+                    model.RatePendingItems = rateItems;
+                }
                 if (model.CanViewDispatch || model.CanViewReports)
                 {
                     var activity = await tickets.Where(t => t.DateLeft >= monthStart && t.DateLeft <= today
-                            && (t.Status == MsapConstants.DispatchTicketStatus.CalculationPending
+                            && (t.Status == MsapConstants.DispatchTicketStatus.AwaitingRate
                                 || t.Status == MsapConstants.DispatchTicketStatus.ForBilling || t.Status == MsapConstants.DispatchTicketStatus.Billed)
                             && t.DateLeft != null && t.TimeLeft != null && t.DateArrived != null && t.TimeArrived != null
                             && (t.DateArrived > t.DateLeft || t.DateArrived == t.DateLeft && t.TimeArrived > t.TimeLeft))
@@ -177,26 +226,19 @@ namespace IBS.Services.MSAP
                 }
                 if (model.CanManageOtherTugCharges)
                 {
-                    var missingCosts = tickets.Where(t => !t.Tugboat.IsCompanyOwned && t.CustomerOrderSlipId != null
-                        && t.DateLeft != null && t.TimeLeft != null && t.DateArrived != null && t.TimeArrived != null
-                        && (t.DateArrived > t.DateLeft || t.DateArrived == t.DateLeft && t.TimeArrived > t.TimeLeft)
-                        && t.OtherTugChargeLine == null);
+                    var missingCosts = DispatchTicketRepository.QueryOtherTugChargeTickets(_dbContext).AsNoTracking()
+                        .Where(t => t.OtherTugChargeLine == null);
                     model.MissingOtherTugTicketCount = await missingCosts.CountAsync(ct);
                     model.MissingOtherTugTickets = await missingCosts.Include(t => t.Tugboat).Include(t => t.CustomerOrderSlip)
                         .OrderBy(t => t.DateLeft).ThenBy(t => t.DispatchTicketId).Take(6).ToListAsync(ct);
                 }
                 if (model.CanManageOtherTugCharges || model.CanConfirmOtherTugCharges)
                 {
+                    IQueryable<int> eligibleIds = DispatchTicketRepository.QueryOtherTugChargeTickets(_dbContext).Select(t => t.DispatchTicketId);
                     var drafts = _dbContext.MsapOtherTugCharges.AsNoTracking().Where(c => c.ConfirmedAt == null
-                        && c.Lines.Any(l => l.Ticket.Customer.Company == MsapConstants.Company_MMSI
-                            && l.Ticket.CustomerOrderSlipId != null && l.Ticket.Status != MsapConstants.DispatchTicketStatus.Deleted
-                            && l.Ticket.CustomerOrderSlip!.Status != MsapConstants.CustomerOrderSlipStatus.Cancelled
-                            && l.Ticket.CustomerOrderSlip.Status != MsapConstants.CustomerOrderSlipStatus.Invalidated));
+                        && c.Lines.Any(l => eligibleIds.Contains(l.DispatchTicketId)));
                     model.OtherTugChargeReviewCount = await drafts.CountAsync(ct);
-                    model.OtherTugChargeReviews = await drafts.Include(c => c.Lines.Where(l => l.Ticket.Customer.Company == MsapConstants.Company_MMSI
-                            && l.Ticket.CustomerOrderSlipId != null && l.Ticket.Status != MsapConstants.DispatchTicketStatus.Deleted
-                            && l.Ticket.CustomerOrderSlip!.Status != MsapConstants.CustomerOrderSlipStatus.Cancelled
-                            && l.Ticket.CustomerOrderSlip.Status != MsapConstants.CustomerOrderSlipStatus.Invalidated))
+                    model.OtherTugChargeReviews = await drafts.Include(c => c.Lines.Where(l => eligibleIds.Contains(l.DispatchTicketId)))
                         .ThenInclude(l => l.Ticket).OrderBy(c => c.UpdatedAt).ThenBy(c => c.OtherTugChargeId).Take(6).ToListAsync(ct);
                 }
             }
@@ -206,11 +248,7 @@ namespace IBS.Services.MSAP
                 model.DataError = "Workflow and financial data could not be loaded. Refresh to try again.";
             }
 
-            if (!model.CanViewDispatch)
-            {
-                return;
-            }
-
+            // Load vessel schedule operations for all authenticated MSAP dashboard users
             try
             {
                 var day = model.UpdatedAt.Date;

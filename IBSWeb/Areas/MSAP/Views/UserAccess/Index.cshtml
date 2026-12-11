@@ -19,7 +19,7 @@
             </div>
         </div>
 
-        <p class="ui-caption ui-muted">Individual permissions for Users are shown below. Admin and SuperAdmin have all supported actions; inactive accounts cannot act. Preparing does not grant approval or banking authority.</p>
+        <p class="ui-caption ui-muted">Individual permissions for Users are shown below. Admins have all supported actions; inactive accounts cannot act. Preparing does not grant approval or banking authority.</p>
 
         <!-- Table Card -->
         <div class="modern-card ui-card">
@@ -64,10 +64,10 @@
                     { data: null, orderable: false, render: (data, type, row) => permissionSummary([[row.canCreateCustomerOrderSlip, 'Prepare'], [row.canEditCustomerOrderSlip, 'Edit / cancel'], [row.canApproveSchedule, 'Approve']]) },
                     { data: null, orderable: false, render: (data, type, row) => permissionSummary([[row.canCreateDispatchTicket, 'Record'], [row.canEditDispatchTicket, 'Edit / recalculate']]) },
                     { data: null, orderable: false, render: (data, type, row) => permissionSummary([[row.canViewRates, 'View'], [row.canManageRates, 'Prepare'], [row.canApproveRateUpload, 'Approve']]) },
-                    { data: null, orderable: false, render: (data, type, row) => permissionSummary([[row.canCreateBilling, 'Prepare'], [row.canEditBilling, 'Edit draft'], [row.canDeleteBilling, 'Discard draft'], [row.canApproveFinalBilling, 'Approve']]) },
-                    { data: null, orderable: false, render: (data, type, row) => permissionSummary([[row.canCreateCollection, 'Prepare receipts'], [row.canAccessTreasury, 'Banking']]) },
+                    { data: null, orderable: false, render: (data, type, row) => permissionSummary([[row.canCreateBilling, 'Prepare'], [row.canDeleteBilling, 'Discard draft'], [row.canReverseBilling, 'Reopen'], [row.canReviewBilling, 'Review'], [row.canApproveFinalBilling, 'Approve']]) },
+                    { data: null, orderable: false, render: (data, type, row) => permissionSummary([[row.canCreateCollection, 'Prepare receipts'], [row.canAccessTreasury, 'Banking'], [row.canRevertCollectionBanking, 'Revert banking']]) },
                     { data: null, orderable: false, render: (data, type, row) => permissionSummary([[row.canManageOtherTugCharges, 'Prepare'], [row.canConfirmOtherTugCharges, 'Confirm']]) },
-                    { data: null, orderable: false, render: (data, type, row) => permissionSummary([[row.canManageMaritimeMasterFile, 'Maintain'], [row.canViewMaritimeReport, 'Reports']]) },
+                    { data: null, orderable: false, render: (data, type, row) => `${[row.canManageCustomerMasterFile, row.canManageServiceMasterFile, row.canManagePortMasterFile, row.canManageTerminalMasterFile, row.canManageVesselMasterFile, row.canManageTugboatMasterFile, row.canManageTugboatOwnerMasterFile, row.canManageTugMasterMasterFile, row.canManagePrincipalMasterFile, row.canManageBankAccountMasterFile].filter(Boolean).length} of 10 files${row.canManageMsapImport ? ' + Import' : ''}${row.canViewMaritimeReport ? ' + Reports' : ''}` },
                     {
                         data: null,
                         orderable: false,

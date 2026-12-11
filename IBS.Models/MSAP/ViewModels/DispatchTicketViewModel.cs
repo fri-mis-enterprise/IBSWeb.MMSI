@@ -7,10 +7,12 @@ namespace IBS.Models.MSAP.ViewModels
 {
     public class DispatchTicketViewModel
     {
+        [Required]
         public int? CustomerOrderSlipId { get; set; }
 
         public int? DispatchTicketId { get; set; }
 
+        [Required]
         public int? VesselScheduleServiceEntryId { get; set; }
 
         public DateOnly Date { get; set; }
@@ -18,6 +20,7 @@ namespace IBS.Models.MSAP.ViewModels
         [StringLength(20, ErrorMessage = "COS Number should not exceed 20 characters")]
         public string? COSNumber { get; set; }
 
+        [Required]
         [StringLength(20, ErrorMessage = "Dispatch Number should not exceed 20 characters")]
         public string DispatchNumber { get; set; } = null!;
 
@@ -29,12 +32,16 @@ namespace IBS.Models.MSAP.ViewModels
 
         public int CustomerId { get; set; }
 
+        [Required]
         public DateOnly? DateLeft { get; set; }
 
+        [Required]
         public TimeOnly? TimeLeft { get; set; }
 
+        [Required]
         public DateOnly? DateArrived { get; set; }
 
+        [Required]
         public TimeOnly? TimeArrived { get; set; }
 
         public int TerminalId { get; set; }
@@ -45,6 +52,8 @@ namespace IBS.Models.MSAP.ViewModels
         public int PortId { get; set; }
 
         public int ServiceId { get; set; }
+
+        public string? ServiceNumber { get; set; }
 
         public int TugBoatId { get; set; }
 
@@ -62,6 +71,12 @@ namespace IBS.Models.MSAP.ViewModels
 
         [StringLength(100)]
         public string? Remarks { get; set; }
+
+        [Display(Name = "Tons")]
+        public decimal? Tons { get; set; }
+
+        [Display(Name = "Rate")]
+        public decimal? DispatchRate { get; set; }
 
         public string? Status { get; set; }
 
@@ -107,6 +122,8 @@ namespace IBS.Models.MSAP.ViewModels
                 VesselId = VesselId,
                 PortId = PortId,
                 Remarks = Remarks,
+                Tons = Tons,
+                DispatchRate = DispatchRate ?? 0m,
                 CustomerOrderSlipId = CustomerOrderSlipId
             };
         }
@@ -124,12 +141,15 @@ namespace IBS.Models.MSAP.ViewModels
             TimeArrived = entity.TimeArrived;
             TerminalId = entity.TerminalId;
             ServiceId = entity.ServiceId;
+            ServiceNumber = entity.Service?.ServiceNumber;
             TugBoatId = entity.TugBoatId;
             TugMasterId = entity.TugMasterId;
             VesselId = entity.VesselId;
             Terminal = entity.Terminal;
             PortId = entity.PortId;
             Remarks = entity.Remarks;
+            Tons = entity.Tons;
+            DispatchRate = entity.DispatchRate;
             ImageName = entity.ImageName;
             ImageSignedUrl = entity.ImageSignedUrl;
             VideoName = entity.VideoName;

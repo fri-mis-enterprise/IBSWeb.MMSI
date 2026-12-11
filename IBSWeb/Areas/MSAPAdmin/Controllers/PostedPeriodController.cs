@@ -24,42 +24,77 @@ namespace IBSWeb.Areas.MSAPAdmin.Controllers
             return View(periods);
         }
 
+        [HttpGet]
+        public async Task<IActionResult> GetPeriodSummary(int year, int month, CancellationToken cancellationToken)
+        {
+            var start = new DateOnly(year, month, 1);
+            var end = start.AddMonths(1).AddDays(-1);
+
+            var tickets = await unitOfWork.DispatchTicket.CountAsync(
+                t => (t.DateLeft ?? t.Date) >= start && (t.DateLeft ?? t.Date) <= end &&
+                     (t.Status == MsapConstants.DispatchTicketStatus.ForBilling || t.Status == MsapConstants.DispatchTicketStatus.Billed),
+                cancellationToken);
+
+            var billings = await unitOfWork.Billing.CountAsync(
+                b => b.Date >= start && b.Date <= end &&
+                     (b.Status == MsapConstants.BillingStatus.ForCollection || b.Status == MsapConstants.BillingStatus.Collected),
+                cancellationToken);
+
+            var draftBillings = await unitOfWork.Billing.CountAsync(
+                b => b.Date >= start && b.Date <= end
+                    && (b.Status == MsapConstants.BillingStatus.ForPosting || b.Status == MsapConstants.BillingStatus.Reviewed),
+                cancellationToken);
+
+            var collections = await unitOfWork.Collection.CountAsync(
+                c => c.Date >= start && c.Date <= end && c.VoidedDate == null && c.CanceledDate == null,
+                cancellationToken);
+
+            return Json(new
+            {
+                tickets,
+                billings,
+                draftBillings,
+                collections
+            });
+        }
+
         [HttpPost]
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> Close(int year, int month, CancellationToken cancellationToken)
         {
-            if (!MsapConstants.EnforceClosedPeriods)
-            {
-                TempData["error"] = "MSAP month closing is suspended pending agreement on late-ticket handling.";
-                return RedirectToAction(nameof(Index));
-            }
             try
             {
                 var username = User.Identity?.Name ?? "System";
-                var period = await unitOfWork.PostedPeriod.GetByYearMonthAsync(year, month, cancellationToken);
-                if (period == null)
+                await unitOfWork.ExecuteInTransactionAsync(async () =>
                 {
-                    period = new MsapPostedPeriod
+                    var period = await unitOfWork.PostedPeriod.GetByYearMonthAsync(year, month, cancellationToken);
+                    if (period == null)
                     {
-                        Year = year,
-                        Month = month,
-                        IsClosed = true,
-                        ClosedBy = username,
-                        ClosedDate = DateTimeHelper.GetCurrentPhilippineTime()
-                    };
-                    await unitOfWork.PostedPeriod.AddAsync(period, cancellationToken);
-                }
-                else
-                {
-                    period.IsClosed = true;
-                    period.ClosedBy = username;
-                    period.ClosedDate = DateTimeHelper.GetCurrentPhilippineTime();
-                    await unitOfWork.PostedPeriod.UpdateAsync(period, cancellationToken);
-                }
+                        period = new MsapPostedPeriod
+                        {
+                            Year = year,
+                            Month = month,
+                            IsClosed = true,
+                            ClosedBy = username,
+                            ClosedDate = DateTimeHelper.GetCurrentPhilippineTime()
+                        };
+                        await unitOfWork.PostedPeriod.AddAsync(period, cancellationToken);
+                        await unitOfWork.SaveAsync(cancellationToken);
+                    }
+                    else
+                    {
+                        period.IsClosed = true;
+                        period.ClosedBy = username;
+                        period.ClosedDate = DateTimeHelper.GetCurrentPhilippineTime();
+                        await unitOfWork.PostedPeriod.UpdateAsync(period, cancellationToken);
+                    }
 
-                var audit = new AuditTrail(username, $"Closed posting period {new DateOnly(year, month, 1):MMMM yyyy}", "Posting Period", period.Id);
-                await unitOfWork.AuditTrail.AddAsync(audit, cancellationToken);
-                await unitOfWork.SaveAsync(cancellationToken);
+                    await unitOfWork.PostedPeriod.FinalizePeriodRecordsAsync(year, month, cancellationToken);
+
+                    var audit = new AuditTrail(username, $"Closed posting period {new DateOnly(year, month, 1):MMMM yyyy}", "Posting Period", period.Id);
+                    await unitOfWork.AuditTrail.AddAsync(audit, cancellationToken);
+                    await unitOfWork.SaveAsync(cancellationToken);
+                }, cancellationToken);
                 TempData["success"] = $"{new DateOnly(year, month, 1):MMMM yyyy} closed successfully.";
             }
             catch (Exception ex)

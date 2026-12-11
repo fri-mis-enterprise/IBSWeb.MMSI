@@ -17,6 +17,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.Mvc.Razor;
 using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
@@ -28,6 +29,78 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
+if (args.Contains("--m1-only", StringComparer.Ordinal))
+{
+    await Checks.MSAP.M1VerificationCheck.RunAsync();
+    return;
+}
+
+if (args.Contains("--rebuild-database", StringComparer.Ordinal))
+{
+    await Checks.MSAP.RebuildDatabaseCheck.RunAsync();
+    return;
+}
+
+if (args.Contains("--source-database-audit", StringComparer.Ordinal))
+{
+    await Checks.MSAP.RebuildDatabaseCheck.AuditSourceAsync();
+    return;
+}
+
+if (args.Contains("--workspace-only", StringComparer.Ordinal))
+{
+    await Checks.MSAP.TugboatWorkspaceCheck.RunAsync();
+    return;
+}
+
+if (args.Contains("--customer-code-only", StringComparer.Ordinal))
+{
+    await Checks.MSAP.CustomerCodeDatabaseCheck.RunAsync();
+    return;
+}
+
+if (args.Contains("--tugboat-owner-database", StringComparer.Ordinal))
+{
+    await Checks.MSAP.TugboatOwnerCheck.RunAsync();
+    return;
+}
+
+if (args.Contains("--ticket-integrity-database", StringComparer.Ordinal))
+{
+    await Checks.MSAP.TicketIntegrityDatabaseCheck.RunAsync();
+    return;
+}
+
+if (args.Contains("--billing-integrity-database", StringComparer.Ordinal))
+{
+    await Checks.MSAP.TicketIntegrityDatabaseCheck.RunAsync(includeBilling: true);
+    return;
+}
+
+if (args.Contains("--tugboat-payment-database", StringComparer.Ordinal))
+{
+    await Checks.MSAP.TugboatPaymentDatabaseCheck.RunAsync();
+    return;
+}
+
+if (args.Contains("--msap-commission-payment-database", StringComparer.Ordinal))
+{
+    await Checks.MSAP.MsapCommissionPaymentDatabaseCheck.RunAsync();
+    return;
+}
+
+if (args.Contains("--other-tug-progress-database", StringComparer.Ordinal))
+{
+    await Checks.MSAP.OtherTugProgressDatabaseCheck.RunAsync();
+    return;
+}
+
+if (args.Contains("--workspace-database", StringComparer.Ordinal))
+{
+    await Checks.MSAP.TugboatWorkspaceDatabaseCheck.RunAsync();
+    return;
+}
+
 if (args.Contains("--master-import-only", StringComparer.Ordinal))
 {
     await Checks.MSAP.MasterFileImportCheck.RunAsync();
@@ -36,7 +109,9 @@ if (args.Contains("--master-import-only", StringComparer.Ordinal))
 
 if (args.Contains("--workflow-access-only", StringComparer.Ordinal))
 {
+    await Checks.MSAP.DevelopmentStorageAccessCheck.RunAsync();
     await Checks.MSAP.WorkflowAccessCheck.RunAsync();
+    await Checks.MSAP.BillingDiscardCheck.RunAsync();
     await Checks.MSAP.RateAccessCheck.RunAsync();
     Checks.MSAP.JobProgressCheck.Run();
     return;
@@ -45,12 +120,37 @@ if (args.Contains("--workflow-access-only", StringComparer.Ordinal))
 if (args.Contains("--ar-monitoring-only", StringComparer.Ordinal))
 {
     await Checks.MSAP.ArMonitoringCheck.RunAsync();
+    await Checks.MSAP.SalesReportRecognitionCheck.RunAsync();
+    return;
+}
+
+if (args.Contains("--sales-report-database", StringComparer.Ordinal))
+{
+    await Checks.MSAP.SalesReportDatabaseCheck.RunAsync();
     return;
 }
 
 if (args.Contains("--accounting-gaps-only", StringComparer.Ordinal))
 {
     Checks.MSAP.AccountingGapsCheck.Run();
+    return;
+}
+
+if (args.Contains("--schedule-audit-fixes-only", StringComparer.Ordinal))
+{
+    await Checks.MSAP.ScheduleAuditFixCheck.RunAsync();
+    return;
+}
+
+if (args.Contains("--schedule-rates-only", StringComparer.Ordinal))
+{
+    await Checks.MSAP.ScheduleRateCheck.RunAsync();
+    return;
+}
+
+if (args.Contains("--operational-rates-database", StringComparer.Ordinal))
+{
+    await Checks.MSAP.OperationalRateDatabaseCheck.RunAsync();
     return;
 }
 
@@ -77,6 +177,7 @@ if (args.Contains("--urgent-entry-only", StringComparer.Ordinal))
 {
     Checks.MSAP.JobProgressCheck.Run();
     Checks.MSAP.UrgentEntryCheck.Run();
+    await Checks.MSAP.UrgentEntryCheck.RunSaveAsync();
     return;
 }
 
@@ -105,18 +206,38 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 builder.Logging.SetMinimumLevel(LogLevel.Error);
 builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
 {
-    ["ConnectionStrings:MMSIConnection"] = "Host=localhost;Database=msap_check;Username=postgres"
+    ["ConnectionStrings:MMSIConnection"] = args.Contains("--rebuild-render-only", StringComparer.Ordinal)
+        || args.Contains("--master-access-database", StringComparer.Ordinal)
+        ? Checks.MSAP.TugboatOwnerCheck.TestConnection()
+        : "Host=localhost;Database=msap_check;Username=postgres"
 });
 builder.Services.AddDbContext<ApplicationDbContext>(options => options.UseNpgsql(builder.Configuration.GetConnectionString("MMSIConnection")));
+builder.Services.AddScoped<IBS.Utility.TugboatWorkspace>();
+builder.Services.AddScoped<IBS.Services.TugboatPaymentService>();
+builder.Services.AddScoped<IBS.Services.MsapCommissionPaymentService>();
+builder.Services.AddScoped<IBS.Services.ICloudStorageService, IBS.Services.CloudStorageService>();
+builder.Services.AddScoped<IBS.Services.CheckVoucherDocumentationService>();
+builder.Services.AddScoped<IBS.Services.TugboatWorkspaceService>();
 builder.Services.AddDefaultIdentity<ApplicationUser>().AddRoles<IdentityRole>().AddEntityFrameworkStores<ApplicationDbContext>();
 builder.Services.AddScoped<IBS.DataAccess.Repository.IRepository.IUnitOfWork, IBS.DataAccess.Repository.UnitOfWork>();
 builder.Services.AddMsapModule(builder.Configuration);
 if (args.Contains("--calendar-render-only", StringComparer.Ordinal)
-    || args.Contains("--schedule-render-only", StringComparer.Ordinal))
+    || args.Contains("--schedule-render-only", StringComparer.Ordinal)
+    || args.Contains("--rebuild-render-only", StringComparer.Ordinal)
+    || args.Contains("--master-render-only", StringComparer.Ordinal)
+    || args.Contains("--master-access-database", StringComparer.Ordinal))
 {
     builder.Services.AddControllersWithViews().AddRazorRuntimeCompilation();
 }
-builder.Services.AddSingleton<IBS.Services.MSAP.AccessControl.IAccessControlService, Checks.MSAP.JobProgressCheck.CheckAccess>();
+if (!args.Contains("--master-access-database", StringComparer.Ordinal))
+{
+    builder.Services.AddSingleton<IBS.Services.MSAP.AccessControl.IAccessControlService, Checks.MSAP.JobProgressCheck.CheckAccess>();
+    var renderingRoles = System.Reflection.DispatchProxy.Create<IRoleService, Checks.MSAP.CollectionCheck.CheckProxy>();
+    ((Checks.MSAP.CollectionCheck.CheckProxy)(object)renderingRoles).Handler = (method, arguments) => method.Name == "GetUserRoleAsync"
+        ? Task.FromResult(MsapRoles.IsValid((string?)arguments![0]) ? (string?)arguments[0] : null)
+        : throw new NotSupportedException(method.Name);
+    builder.Services.AddSingleton(renderingRoles);
+}
 await using var app = builder.Build();
 app.UseRouting();
 #pragma warning disable ASP0014 // Populate routing without starting a server.
@@ -124,6 +245,21 @@ app.UseEndpoints(endpoints => endpoints.MapControllerRoute("default", "{area=Use
 #pragma warning restore ASP0014
 using var scope = app.Services.CreateScope();
 var services = scope.ServiceProvider;
+if (args.Contains("--master-access-database", StringComparer.Ordinal))
+{
+    await Checks.MSAP.MasterFileAccessDatabaseCheck.RunAsync(services);
+    return;
+}
+if (args.Contains("--master-render-only", StringComparer.Ordinal))
+{
+    await Checks.MSAP.MasterFileRenderingCheck.RunAsync(services);
+    return;
+}
+if (args.Contains("--rebuild-render-only", StringComparer.Ordinal))
+{
+    await Checks.MSAP.RebuildRenderingCheck.RunAsync(services);
+    return;
+}
 if (args.Contains("--schedule-render-only", StringComparer.Ordinal))
 {
     await Checks.MSAP.ScheduleFormRenderingCheck.RunAsync(services);
@@ -154,10 +290,28 @@ Check(sql.Contains("msap.audit_trails", StringComparison.Ordinal), "Audit migrat
 Check(services.GetRequiredService<IBS.DataAccess.Repository.IRepository.IUnitOfWork>().GetType() == typeof(IBS.DataAccess.Repository.UnitOfWork), "Base unit of work was replaced.");
 Check(services.GetRequiredService<IBS.DataAccess.MSAP.Repository.IRepository.IUnitOfWork>().GetType() == typeof(IBS.DataAccess.MSAP.Repository.UnitOfWork), "MSAP unit of work is missing.");
 
+var devConfig = new ConfigurationBuilder().SetBasePath(webRoot)
+    .AddJsonFile("appsettings.json", optional: true)
+    .AddJsonFile("appsettings.Development.json", optional: true)
+    .Build();
+var devConnection = devConfig.GetConnectionString("MMSIConnection");
+await Checks.MSAP.PeriodFinalizationCheck.RunAsync(devConnection);
+
 var actions = services.GetRequiredService<IActionDescriptorCollectionProvider>().ActionDescriptors.Items.OfType<ControllerActionDescriptor>().ToList();
 var moduleActions = actions.Where(a => a.ControllerTypeInfo.Namespace?.StartsWith("IBSWeb.Areas.MSAP", StringComparison.Ordinal) == true).ToList();
-Check(moduleActions.Select(a => a.ControllerTypeInfo).Distinct().Count() == 32, "An imported controller is missing.");
-Check(moduleActions.All(a => a.RouteValues["area"] is "MSAP" or "MSAPAdmin" or "MSAPSuperAdmin"), "An MSAP controller collides with a base area.");
+var expectedMsapControllers = new HashSet<string>(StringComparer.Ordinal)
+{
+    "AppRole", "AuditTrail", "BankAccount", "Billing", "Collection", "Customer", "CustomerOrderSlip",
+    "DispatchTicket", "Home", "MaritimeReport", "MaritimeService", "MasterFile", "MsapImport",
+    "OtherTugCharge", "PaymentTerms", "Port", "PostedPeriod", "Principal", "RateUpload", "Representative", "TariffRate",
+    "Terminal", "Tugboat", "TugboatOwner", "TugMaster", "UserAccess", "Vessel", "VesselSchedule"
+};
+var discoveredMsapControllers = moduleActions.Select(a => a.ControllerName).ToHashSet(StringComparer.Ordinal);
+Check(expectedMsapControllers.SetEquals(discoveredMsapControllers),
+    "MSAP controller inventory mismatch. Missing: " + string.Join(", ", expectedMsapControllers.Except(discoveredMsapControllers).Order())
+    + "; unexpected: " + string.Join(", ", discoveredMsapControllers.Except(expectedMsapControllers).Order()));
+Check(!moduleActions.Any(a => a.ControllerName == "Data"), "Retired direct data changes are exposed as endpoints.");
+Check(moduleActions.All(a => a.RouteValues["area"] is "MSAP" or "MSAPAdmin"), "An MSAP controller collides with a base area.");
 Check(moduleActions.All(action => action.FilterDescriptors.Any(filter =>
     filter.Filter is AuthorizeFilter authorize && authorize.AuthorizeData?.Any(data => data.Policy == MsapRoles.AccessPolicy) == true)),
     "An MSAP endpoint lacks the module membership policy.");
@@ -289,15 +443,22 @@ foreach (var status in new[] { "For Deposit", "Deposited", "Returned", "Redeposi
     var html = output.ToString();
     if (status is "For Deposit" or "Returned")
     {
-        string expectedBank = status == "Returned" ? "8" : "7";
-        Check(Regex.IsMatch(html, $"<option value=\"{expectedBank}\" selected(?:=\"selected\")?>"), "Select the saved bank when present, otherwise the first available bank.");
+        if (status == "Returned")
+        {
+            Check(Regex.IsMatch(html, "<option value=\"8\" selected(?:=\"selected\")?>"), "Retain the saved receiving bank on redeposit.");
+        }
+        else
+        {
+            Check(!Regex.IsMatch(html, "<option value=\"[78]\" selected(?:=\"selected\")?>"),
+                "A new deposit with multiple accounts must require an explicit bank choice.");
+        }
         Check(html.Contains("id=\"depositBank\"", StringComparison.Ordinal) && html.Contains("Another MMSI Bank", StringComparison.Ordinal), "The bank dropdown must retain all available accounts.");
         Check(!html.Contains("value=\"Clear\"", StringComparison.Ordinal), "An undeposited or returned receipt must not offer clearing.");
     }
     Check(html.Contains("id=\"collectionBankingForm\"", StringComparison.Ordinal), "ModernAlert banking form is missing.");
     Check(!html.Contains("Collection → Deposit → Clear", StringComparison.Ordinal), "Banking inputs must not render another progress section.");
 }
-Console.WriteLine("PASS: collection banking forms render eligible actions and keep the bank dropdown visible and automatically select the first bank.");
+Console.WriteLine("PASS: collection banking forms retain saved accounts and require an explicit choice when multiple receiving banks are available.");
 var jobProgressView = engine.GetView(null, "/Areas/MSAP/Views/Shared/_JobProgress.cshtml", false);
 Check(jobProgressView.Success, "Shared Job Progress partial is missing.");
 foreach (bool allowed in new[] { false, true })
@@ -310,14 +471,23 @@ foreach (bool allowed in new[] { false, true })
         {
             http.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "progress-allowed")], "check"));
         }
-        var actionContext = new ActionContext(http, new RouteData(), moduleActions.First());
+        var progressRoute = new RouteData();
+        progressRoute.Values["area"] = "MSAP";
+        progressRoute.Values["controller"] = "Billing";
+        progressRoute.Values["action"] = "Review";
+        progressRoute.Values["id"] = 123;
+        http.Request.RouteValues = progressRoute.Values;
+        var actionContext = new ActionContext(http, progressRoute, moduleActions.First());
         var model = new IBS.Models.MSAP.ViewModels.JobProgressViewModel
         {
             Stage = stage == JobProgressCalculator.CompletedStage + 1 ? 0 : stage, HasSchedule = stage < 2, Guidance = "Attention check",
             Stopped = stage == JobProgressCalculator.CompletedStage + 1, IsCancelled = stage == JobProgressCalculator.CompletedStage + 1,
             Permission = stage == JobProgressCalculator.CompletedStage ? null : IBS.Models.MSAP.Enums.ProcedureEnum.ApproveTariff,
             WaitingFor = "tariff approval", ActionController = "DispatchTicket", ActionName = "Preview",
-            TargetId = 123, ActionLabel = "Review Charges"
+            TargetId = 123, ActionLabel = "Review Charges", CustomerOrderSlipId = 77,
+            OtherTugTicketCount = stage >= 2 ? 3 : 0, MissingOtherTugTicketCount = 1,
+            OtherTugChargeReviewCount = 1, ConfirmedOtherTugTicketCount = 1,
+            MissingOtherTugTicketId = 91, OtherTugChargeReviewId = 92
         };
         var viewData = new ViewDataDictionary<IBS.Models.MSAP.ViewModels.JobProgressViewModel>(services.GetRequiredService<Microsoft.AspNetCore.Mvc.ModelBinding.IModelMetadataProvider>(), new Microsoft.AspNetCore.Mvc.ModelBinding.ModelStateDictionary()) { Model = model };
         if (stage == 1)
@@ -350,6 +520,27 @@ foreach (bool allowed in new[] { false, true })
             services.GetRequiredService<ITempDataDictionaryFactory>().GetTempData(http), output, new HtmlHelperOptions());
         await jobProgressView.View!.RenderAsync(viewContext);
         string html = output.ToString();
+        bool showOtherTugs = stage >= 2 && stage <= JobProgressCalculator.CompletedStage;
+        Check(html.Contains("AP Other Tugs follow-up", StringComparison.Ordinal) == showOtherTugs,
+            "Provider-cost follow-up must remain visible through collection/clearing and be hidden for cancelled bookings.");
+        if (showOtherTugs)
+        {
+            Check(html.Contains("2 / 3 recorded", StringComparison.Ordinal)
+                && html.Contains("Does not block customer billing.", StringComparison.Ordinal)
+                && html.Contains("receipt_long", StringComparison.Ordinal), "Provider follow-up must show recorded progress, an unnumbered icon and its billing independence.");
+            Check(html.IndexOf("AP Other Tugs follow-up", StringComparison.Ordinal) < html.IndexOf("</ol>", StringComparison.Ordinal),
+                "Provider follow-up must be part of Job Progress without adding a numbered billing stage.");
+        }
+        Check(html.Contains("Record costs", StringComparison.Ordinal) == (showOtherTugs && allowed)
+            && html.Contains("Review charges", StringComparison.Ordinal) == (showOtherTugs && allowed),
+            "Provider input/review links ignored their permissions or disappeared after customer collection.");
+        if (showOtherTugs && allowed)
+        {
+            Check(html.Contains("/OtherTugCharge/Editor?", StringComparison.Ordinal) && html.Contains("ticketId=91", StringComparison.Ordinal)
+                && html.Contains("/OtherTugCharge/Editor/92", StringComparison.Ordinal)
+                && !html.Contains("/OtherTugCharge/Editor/123", StringComparison.Ordinal)
+                && html.Contains("customerOrderSlipId=77", StringComparison.Ordinal), "Provider follow-up lost the selected COS/ticket/document.");
+        }
         Check(Regex.Matches(html, "aria-current=\"step\"").Count == (stage == JobProgressCalculator.CompletedStage + 1 ? 0 : 1), "Job Progress current stage is wrong.");
         Check(html.Contains("Fully cleared", StringComparison.Ordinal) && html.Contains("Job Progress", StringComparison.Ordinal), "Job Progress does not show the entire journey.");
         Check(Regex.Matches(html, "class=\"modern-btn-primary\"").Count == (allowed && stage < JobProgressCalculator.CompletedStage ? 1 : 0), "Job Progress must show exactly one permitted next action.");
@@ -389,7 +580,34 @@ foreach (bool allowed in new[] { false, true })
     }
 }
 Console.WriteLine("PASS: shared Job Progress renders all eleven stages, cancellation, role handoffs and exactly one permitted next action.");
-foreach (var area in new[] { "MSAP", "MSAPAdmin", "MSAPSuperAdmin" })
+foreach (var grants in new[] { (Manage: false, Confirm: false), (Manage: true, Confirm: false), (Manage: false, Confirm: true), (Manage: true, Confirm: true) })
+{
+    var dashboardView = engine.GetView(null, "/Areas/MSAP/Views/Home/Index.cshtml", false);
+    Check(dashboardView.Success, "MSAP dashboard view is missing.");
+    var http = new DefaultHttpContext { RequestServices = services };
+    http.SetEndpoint(new Endpoint(null, new EndpointMetadataCollection(), "Provider dashboard rendering check"));
+    var action = new ActionContext(http, new RouteData(), moduleActions.First());
+    var model = new IBS.Models.MSAP.ViewModels.DashboardCountViewModel
+    {
+        ShowDashboard = true, UpdatedAt = DateTime.Today,
+        CanManageOtherTugCharges = grants.Manage, CanConfirmOtherTugCharges = grants.Confirm,
+        MissingOtherTugTicketCount = 3, OtherTugChargeReviewCount = 2,
+        MissingOtherTugTickets = [new DispatchTicket { DispatchTicketId = 1, DispatchNumber = "DT-1", Tugboat = new IBS.Models.MSAP.MasterFile.Tugboat { TugboatName = "Tug 1" } }],
+        OtherTugChargeReviews = [new OtherTugCharge { OtherTugChargeId = 2, ProviderReference = "REF-2" }]
+    };
+    var data = new ViewDataDictionary<IBS.Models.MSAP.ViewModels.DashboardCountViewModel>(services.GetRequiredService<IModelMetadataProvider>(), new ModelStateDictionary()) { Model = model };
+    using var output = new StringWriter();
+    await dashboardView.View!.RenderAsync(new ViewContext(action, dashboardView.View, data,
+        services.GetRequiredService<ITempDataDictionaryFactory>().GetTempData(http), output, new HtmlHelperOptions()));
+    string html = output.ToString();
+    Check(html.Contains("Pending Vendor", StringComparison.Ordinal) == grants.Manage,
+        "The dashboard must show missing-cost entry only to the permitted preparer.");
+    Check(html.Contains("aptugs", StringComparison.Ordinal) == (grants.Manage || grants.Confirm),
+        "Provider-cost review disappeared for an authorized role or was shown without access.");
+}
+Console.WriteLine("PASS: dashboard AP Other Tugs reminders and entry/review queues render for preparer, confirmer, combined and denied access.");
+
+foreach (var area in new[] { "MSAP", "MSAPAdmin" })
 {
     foreach (var view in Directory.EnumerateFiles(Path.Combine(webRoot, "Areas", area), "*.cshtml", SearchOption.AllDirectories))
     {
@@ -409,7 +627,7 @@ foreach (var area in new[] { "MSAP", "MSAPAdmin", "MSAPSuperAdmin" })
     }
 }
 Console.WriteLine("PASS: MSAP view assets exist and CDN URLs have no module prefix.");
-foreach (var area in new[] { "MSAP", "MSAPAdmin", "MSAPSuperAdmin" })
+foreach (var area in new[] { "MSAP", "MSAPAdmin" })
 {
     var descriptor = moduleActions.First(a => a.RouteValues["area"] == area);
     var http = new DefaultHttpContext { RequestServices = services };
@@ -419,6 +637,30 @@ foreach (var area in new[] { "MSAP", "MSAPAdmin", "MSAPSuperAdmin" })
     var actionContext = new ActionContext(http, route, descriptor);
     Check(engine.FindView(actionContext, "_Layout", false).View?.Path == "/Areas/MSAP/Views/Shared/_Layout.cshtml", "MSAP picked the base layout.");
 }
+{
+    var descriptor = moduleActions.First(a => a.ControllerName == "DispatchTicket" && a.ActionName == "EditTicket");
+    var http = new DefaultHttpContext { RequestServices = services };
+    var route = new RouteData();
+    route.Values["area"] = "MSAP";
+    route.Values["controller"] = "DispatchTicket";
+    http.SetEndpoint(new Endpoint(_ => Task.CompletedTask, new EndpointMetadataCollection(), "Ticket editor rendering check"));
+    http.Request.RouteValues = route.Values;
+    var action = new ActionContext(http, route, descriptor);
+    var url = "/msap-storage/quote');</script><script>window.attachmentCanary=true</script>.png";
+    var model = new IBS.Models.MSAP.ViewModels.DispatchTicketViewModel { ImageSignedUrl = url, CustomerOrderSlipId = 1 };
+    var view = (RazorView)engine.GetView(null, "/Areas/MSAP/Views/DispatchTicket/EditTicket.cshtml", false).View!;
+    view.RazorPage.Layout = "/Areas/MSAP/Views/Shared/_Layout.cshtml";
+    var data = new ViewDataDictionary<IBS.Models.MSAP.ViewModels.DispatchTicketViewModel>(
+        services.GetRequiredService<IModelMetadataProvider>(), new ModelStateDictionary()) { Model = model };
+    using var output = new StringWriter();
+    await view.RenderAsync(new ViewContext(action, view, data,
+        services.GetRequiredService<ITempDataDictionaryFactory>().GetTempData(http), output, new HtmlHelperOptions()));
+    var html = output.ToString();
+    var argument = Regex.Match(html, "ModernAlert\\.image\\((.+?), \"Dispatch Ticket\"\\);").Groups[1].Value;
+    Check(argument.Length > 0 && !argument.Contains("</script>", StringComparison.Ordinal)
+        && JsonSerializer.Deserialize<string>(argument) == url, "Ticket image URLs must remain a single JSON string in the editor script.");
+}
+Console.WriteLine("PASS: ticket editor JSON-encodes untrusted attachment URLs in script context.");
 var moduleAction = moduleActions.First();
 var result = new JsonResult(new { Amount = 1.235m });
 var filterContext = new ResultExecutingContext(new ActionContext(new DefaultHttpContext(), new RouteData(), moduleAction), [], result, new object());
@@ -459,12 +701,15 @@ foreach (string unsafePath in unsafePaths)
         }
     }
 }
-var fileName = $"checks/{Guid.NewGuid():N}.txt";
+var fileName = $"checks/{Guid.NewGuid():N}-quote' #.txt";
 try
 {
     using var content = new MemoryStream("msap"u8.ToArray());
     await storage.UploadFileAsync(new FormFile(content, 0, content.Length, "check", "check.txt"), fileName);
-    Check((await storage.GetSignedUrlAsync(fileName)).StartsWith("/msap-storage/", StringComparison.Ordinal), "MSAP attachments use the base URL.");
+    var signedUrl = await storage.GetSignedUrlAsync(fileName);
+    Check(signedUrl.StartsWith("/msap-storage/", StringComparison.Ordinal) && signedUrl.Contains("%27%20%23", StringComparison.Ordinal)
+        && Uri.UnescapeDataString(signedUrl["/msap-storage/".Length..]) == fileName,
+        "MSAP attachment URLs must encode special filename characters and retain nested paths.");
     await using var download = await storage.DownloadFileAsync(fileName);
     using var reader = new StreamReader(download);
     Check(await reader.ReadToEndAsync() == "msap", "MSAP attachment round-trip failed.");
@@ -474,6 +719,7 @@ finally
     await storage.DeleteFileAsync(fileName);
 }
 Console.WriteLine("PASS: unsafe storage paths rejected for upload, URL, download and deletion; nested attachment round-trip.");
+await Checks.MSAP.DevelopmentStorageAccessCheck.RunAsync();
 if (args.Contains("--database", StringComparer.Ordinal) || args.Contains("--approval-database", StringComparer.Ordinal)
     || args.Contains("--customer-discount-database", StringComparer.Ordinal) || args.Contains("--ticket-linkage-database", StringComparer.Ordinal))
 {

@@ -17,6 +17,7 @@ namespace IBSWeb.Areas.MSAP.Controllers
     /// </summary>
     [Area("MSAP")]
     [Route("MSAP/COS/[action]/{id?}", Order = 0)]
+    [Route("MSAP/CustomerOrderSlip/[action]/{id?}", Order = 1)]
     public class CustomerOrderSlipController(
         IUnitOfWork unitOfWork,
         CustomerOrderSlipService customerOrderSlipService,
@@ -48,6 +49,7 @@ namespace IBSWeb.Areas.MSAP.Controllers
             var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
             ViewBag.CanEdit = userId != null && await accessControl.HasAccessAsync(userId, ProcedureEnum.EditCustomerOrderSlip);
             ViewBag.CanCreate = userId != null && await accessControl.HasAccessAsync(userId, ProcedureEnum.CreateCustomerOrderSlip);
+            ViewBag.CanViewBilling = userId != null && await accessControl.HasAccessAsync(userId, ProcedureEnum.ViewBillings);
             return View();
         }
 
@@ -112,8 +114,9 @@ namespace IBSWeb.Areas.MSAP.Controllers
             }
 
             var billing = await unitOfWork.Billing.GetAsync(b => b.CustomerOrderSlipId == id, cancellationToken);
-            ViewData["HasBilling"] = billing != null;
-            ViewBag.HasDispatchTickets = await unitOfWork.DispatchTicket.GetAsync(t => t.CustomerOrderSlipId == id, cancellationToken) != null;
+            var hasLockedBilling = billing != null && billing.Status != MsapConstants.BillingStatus.ForPosting;
+            ViewData["HasBilling"] = hasLockedBilling;
+            ViewBag.HasDispatchTickets = await unitOfWork.DispatchTicket.GetAsync(t => t.CustomerOrderSlipId == id && t.Status != MsapConstants.DispatchTicketStatus.Deleted, cancellationToken) != null;
             ViewData["BillingNumber"] = billing?.MsapBillingNumber;
 
             var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
@@ -125,6 +128,12 @@ namespace IBSWeb.Areas.MSAP.Controllers
                 && await accessControl.HasAccessAsync(userId, ProcedureEnum.ConfirmOtherTugCharges);
             ViewData["OtherTugCharges"] = await otherTugCharges.GetForCosAsync(id, cancellationToken);
             ViewData["CanViewActualTicket"] = userId != null && await accessControl.HasAccessAsync(userId, ProcedureEnum.ViewOperations);
+            ViewData["CanViewRates"] = userId != null && await accessControl.HasAnyAccessAsync(
+                userId,
+                ProcedureEnum.ApproveSchedule,
+                ProcedureEnum.ManageRates,
+                ProcedureEnum.ApproveRateUpload,
+                ProcedureEnum.ViewBillings);
             var schedule = await unitOfWork.VesselSchedule.GetAsync(s => s.CustomerOrderSlipId == id, cancellationToken);
             if (schedule != null)
             {
@@ -149,6 +158,16 @@ namespace IBSWeb.Areas.MSAP.Controllers
                 }
             }
             ViewBag.VesselSchedule = schedule;
+            if (ViewBag.ActualTicketEntry is DispatchTicketViewModel entryVm && schedule != null)
+            {
+                var targetEntry = schedule.ServiceEntries.SingleOrDefault(e => e.VesselScheduleServiceEntryId == entryVm.VesselScheduleServiceEntryId);
+                if (targetEntry != null && targetEntry.TariffBasis != IBS.Models.MSAP.Enums.TariffChargeBasis.PerHour)
+                {
+                    var asOfDate = entryVm.DateLeft ?? DateOnly.FromDateTime(schedule.PlannedStart);
+                    var bafRate = await unitOfWork.BafTable.GetApplicableRateAsync(customerOrderSlip.CustomerId, customerOrderSlip.TerminalId, targetEntry.ServiceId, asOfDate, cancellationToken);
+                    ViewData["WaiveBafMinimumHours"] = bafRate?.WaiveMinimumHours == true;
+                }
+            }
             ViewBag.JobProgress = await JobProgressCalculator.LoadAsync(unitOfWork, customerOrderSlip, schedule, cancellationToken);
 
             foreach (var ticket in customerOrderSlip.DispatchTickets)
@@ -182,9 +201,10 @@ namespace IBSWeb.Areas.MSAP.Controllers
                     {
                         return Forbid();
                     }
-                    if (billing != null || customerOrderSlip.Status != MsapConstants.CustomerOrderSlipStatus.Open
-                        || customerOrderSlip.DispatchTickets.Any(t => t.Status == MsapConstants.DispatchTicketStatus.Billed || t.BillingId.HasValue)
-                        || schedule?.Status is MsapConstants.VesselScheduleStatus.Completed or MsapConstants.VesselScheduleStatus.Cancelled)
+                    if (hasLockedBilling || customerOrderSlip.Status != MsapConstants.CustomerOrderSlipStatus.Open
+                        || ticket.Status == MsapConstants.DispatchTicketStatus.Deleted
+                        || customerOrderSlip.DispatchTickets.Any(t => t.Status == MsapConstants.DispatchTicketStatus.Billed)
+                        || schedule?.Status == MsapConstants.VesselScheduleStatus.Cancelled)
                     {
                         TempData["error"] = "This ticket cannot be edited in the current booking or billing state.";
                         return RedirectToAction(nameof(Details), new { id, dispatchTicketId });
@@ -194,6 +214,12 @@ namespace IBSWeb.Areas.MSAP.Controllers
                 ViewData["ViewedTicket"] = ticket;
                 var ticketDetails = new DispatchTicketViewModel();
                 ticketDetails.FromEntity(ticket);
+                var isWateringTicket = MsapConstants.IsWateringService(ticket.Service?.ServiceNumber);
+                if ((!isWateringTicket && ViewData["CanViewRates"] is not true)
+                    || (isWateringTicket && ticket.DispatchRate <= 0m))
+                {
+                    ticketDetails.DispatchRate = null;
+                }
                 ViewBag.ActualTicketEntry = await dispatchTicketService.PopulateDispatchTicketViewModelAsync(ticketDetails, id, cancellationToken);
             }
 
@@ -229,9 +255,9 @@ namespace IBSWeb.Areas.MSAP.Controllers
         [HttpPost]
         [ValidateAntiForgeryToken]
         [RequireAccess(ProcedureEnum.EditCustomerOrderSlip)]
-        public async Task<IActionResult> Cancel(int id, CancellationToken cancellationToken)
+        public async Task<IActionResult> Cancel(int id, string? reason, CancellationToken cancellationToken)
         {
-            var result = await customerOrderSlipService.CancelCustomerOrderSlipAsync(id, User.Identity?.Name ?? "Unknown", cancellationToken);
+            var result = await customerOrderSlipService.CancelCustomerOrderSlipAsync(id, User.Identity?.Name ?? "Unknown", reason, cancellationToken);
             TempData[result.IsSuccess ? "success" : "error"] = result.Message;
             return RedirectToAction(nameof(Details), new { id });
         }
@@ -338,22 +364,6 @@ namespace IBSWeb.Areas.MSAP.Controllers
         }
 
         /// <summary>
-        /// Retrieves detailed information for a specific Dispatch Ticket.
-        /// </summary>
-        [HttpGet]
-        [RequireAccess(ProcedureEnum.ViewOperations)]
-        public async Task<IActionResult> GetTicketDetails(int id, CancellationToken cancellationToken)
-        {
-            var details = await dispatchTicketService.GetTicketDetailsAsync(id, cancellationToken);
-            if (details == null)
-            {
-                return NotFound();
-            }
-
-            return Json(details);
-        }
-
-        /// <summary>
         /// Searches for customers matching a search term.
         /// </summary>
         [HttpGet]
@@ -362,28 +372,6 @@ namespace IBSWeb.Areas.MSAP.Controllers
         {
             var result = await unitOfWork.Customer.SearchCustomersDtoAsync(term ?? string.Empty, 10, cancellationToken);
             return Json(result);
-        }
-
-        /// <summary>
-        /// Assigns a preferred tugboat to a COS.
-        /// </summary>
-        [HttpPost]
-        [ValidateAntiForgeryToken]
-        [RequireAnyAccess("Access denied.", ProcedureEnum.EditCustomerOrderSlip)]
-        public async Task<IActionResult> AssignTugboat(int customerOrderSlipId, int tugboatId, CancellationToken cancellationToken)
-        {
-            return await HandleTugboatAssignmentAsync(customerOrderSlipId, tugboatId, true, cancellationToken);
-        }
-
-        /// <summary>
-        /// Unassigns a tugboat from a COS.
-        /// </summary>
-        [HttpPost]
-        [ValidateAntiForgeryToken]
-        [RequireAnyAccess("Access denied.", ProcedureEnum.EditCustomerOrderSlip)]
-        public async Task<IActionResult> UnassignTugboat(int customerOrderSlipId, int tugboatId, CancellationToken cancellationToken)
-        {
-            return await HandleTugboatAssignmentAsync(customerOrderSlipId, tugboatId, false, cancellationToken);
         }
 
         #endregion
@@ -406,18 +394,5 @@ namespace IBSWeb.Areas.MSAP.Controllers
             };
         }
 
-        private async Task<IActionResult> HandleTugboatAssignmentAsync(int customerOrderSlipId, int tugboatId, bool isAssign, CancellationToken cancellationToken)
-        {
-            var result = isAssign
-                ? await customerOrderSlipService.AssignTugboatAsync(customerOrderSlipId, tugboatId, User.Identity?.Name ?? "Unknown", cancellationToken)
-                : await customerOrderSlipService.UnassignTugboatAsync(customerOrderSlipId, tugboatId, User.Identity?.Name ?? "Unknown", cancellationToken);
-
-            if (result.IsSuccess)
-            {
-                return Json(new { success = true });
-            }
-
-            return Json(new { success = false, message = result.Message });
-        }
     }
 }

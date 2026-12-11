@@ -35,6 +35,8 @@ namespace IBSWeb.Areas.Filpride.Controllers
         private readonly ILogger<CheckVoucherTradeController> _logger;
         private readonly ISubAccountResolver _subAccountResolver;
         private readonly CheckVoucherDocumentationService _documentationService;
+        private readonly TugboatPaymentService _tugboatPayments;
+        private readonly MsapCommissionPaymentService _msapCommissionPayments;
         private const string _apTradePayableAccountNo = "201010100";
         private const string _apNonTradePayableAccountNo = "201020200";
         private const string _commissionPayableAccountNo = "201010200";
@@ -57,7 +59,9 @@ namespace IBSWeb.Areas.Filpride.Controllers
             ICloudStorageService cloudStorageService,
             ILogger<CheckVoucherTradeController> logger,
             ISubAccountResolver subAccountResolver,
-            CheckVoucherDocumentationService documentationService)
+            CheckVoucherDocumentationService documentationService,
+            TugboatPaymentService tugboatPayments,
+            MsapCommissionPaymentService? msapCommissionPayments = null)
         {
             _unitOfWork = unitOfWork;
             _userManager = userManager;
@@ -66,6 +70,13 @@ namespace IBSWeb.Areas.Filpride.Controllers
             _logger = logger;
             _subAccountResolver = subAccountResolver;
             _documentationService = documentationService;
+            _tugboatPayments = tugboatPayments;
+            _msapCommissionPayments = msapCommissionPayments ?? new MsapCommissionPaymentService(
+                dbContext,
+                unitOfWork,
+                documentationService,
+                cloudStorageService,
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<MsapCommissionPaymentService>.Instance);
         }
 
         private string GetUserFullName()
@@ -303,6 +314,134 @@ namespace IBSWeb.Areas.Filpride.Controllers
                 .ToList();
         }
 
+        [HttpGet]
+        [Authorize(Policy = nameof(CheckVoucherTrade.CheckVoucherTradeCreate))]
+        public async Task<IActionResult> CreateTugboatPayment(int ownerId, int chargeId, CancellationToken cancellationToken)
+        {
+            var model = new TugboatPaymentViewModel { OwnerId = ownerId, ChargeId = chargeId };
+            try { await _tugboatPayments.PrepareAsync(model, cancellationToken); }
+            catch (InvalidOperationException ex) { ModelState.AddModelError(string.Empty, ex.Message); }
+            return View(model);
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        [Authorize(Policy = nameof(CheckVoucherTrade.CheckVoucherTradeCreate))]
+        public async Task<IActionResult> CreateTugboatPayment(TugboatPaymentViewModel model, IFormFile? file, CancellationToken cancellationToken)
+        {
+            try
+            {
+                if (ModelState.IsValid)
+                {
+                    int id = await _tugboatPayments.CreateAsync(model, file, GetUserFullName(), cancellationToken);
+                    TempData["success"] = "Payment draft created. Selected tickets are reserved; cancellation or voiding releases them.";
+                    return RedirectToAction(nameof(Print), new { id });
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Could not create AP Other Tugs voucher");
+                ModelState.AddModelError(string.Empty, ex is InvalidOperationException ? ex.Message : "Payment could not be saved. Reload and review the source and payment details.");
+            }
+            try { await _tugboatPayments.PrepareAsync(model, cancellationToken); }
+            catch (InvalidOperationException ex) { ModelState.AddModelError(string.Empty, ex.Message); }
+            return View(model);
+        }
+
+        [HttpGet]
+        [Authorize(Policy = nameof(CheckVoucherTrade.CheckVoucherTradeCreate))]
+        public async Task<IActionResult> GetTugboatPaymentDetails(int ownerId, int chargeId, CancellationToken cancellationToken)
+        {
+            var model = new TugboatPaymentViewModel { OwnerId = ownerId, ChargeId = chargeId };
+            try
+            {
+                await _tugboatPayments.PrepareAsync(model, cancellationToken);
+                return Json(new
+                {
+                    model.Owner, model.OwnerProfileError, model.Bills,
+                    model.Gross, model.Withholding, model.Net, model.WithholdingAccountNumber
+                });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(ex.Message);
+            }
+        }
+
+        private async Task<IActionResult> ChangeTugboatPaymentAsync(int id, string operation, string? reason, bool json, CancellationToken ct)
+        {
+            try
+            {
+                await _tugboatPayments.ChangeStatusAsync(id, operation, GetUserFullName(), reason, ct);
+                if (json) { return Json(new { success = true, message = $"AP Other Tugs payment: {operation} completed." }); }
+                TempData["success"] = $"AP Other Tugs payment: {operation} completed.";
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Could not {Operation} AP Other Tugs voucher {Id}", operation, id);
+                string error = ex is InvalidOperationException ? ex.Message : "Payment status could not be changed. Reload and review the source details.";
+                if (json) { return Json(new { success = false, message = error }); }
+                TempData["error"] = error;
+            }
+            return RedirectToAction(nameof(Print), new { id });
+        }
+
+        [HttpPost, ValidateAntiForgeryToken]
+        [Authorize(Policy = nameof(CheckVoucherTrade.CheckVoucherTradePreview))]
+        public async Task<IActionResult> PrintTugboatPayment(int id, CancellationToken cancellationToken)
+        {
+            try
+            {
+                var voucher = await _tugboatPayments.GetAsync(id, cancellationToken);
+                if (voucher == null) { return NotFound(); }
+                ViewData["WasPrinted"] = await _tugboatPayments.ChangeStatusAsync(id, "Print", GetUserFullName(), null, cancellationToken);
+                ViewData["PrintPayment"] = true;
+                return TugboatVoucherView(voucher);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Could not print AP Other Tugs voucher {Id}", id);
+                TempData["error"] = ex is InvalidOperationException ? ex.Message : "The voucher could not be printed.";
+                return RedirectToAction(nameof(Print), new { id });
+            }
+        }
+
+        private ViewResult TugboatVoucherView(FilprideCheckVoucherHeader voucher)
+        {
+            ViewBag.SINoArray = voucher.SINo ?? [];
+            ViewData["TugboatCosNumbers"] = voucher.TugboatPayments.SelectMany(TugboatPaymentService.Lines)
+                .Select(line => line.CosNumber).Where(number => !string.IsNullOrWhiteSpace(number)).Distinct().ToArray();
+            return View("Print", new CheckVoucherVM { Header = voucher, Details = voucher.Details!.ToList() });
+        }
+
+        [HttpPost, ValidateAntiForgeryToken]
+        [Authorize(Policy = nameof(CheckVoucherTrade.CheckVoucherTradePost))]
+        public Task<IActionResult> PostTugboatPayment(int id, CancellationToken cancellationToken)
+        {
+            return ChangeTugboatPaymentAsync(id, "Post", null, false, cancellationToken);
+        }
+
+        [HttpPost, ValidateAntiForgeryToken]
+        [Authorize(Policy = nameof(CheckVoucherTrade.CheckVoucherTradeUnpost))]
+        public Task<IActionResult> UnpostTugboatPayment(int id, CancellationToken cancellationToken)
+        {
+            return ChangeTugboatPaymentAsync(id, "Unpost", null, false, cancellationToken);
+        }
+
+        [HttpPost, ValidateAntiForgeryToken]
+        [Authorize(Policy = nameof(CheckVoucherTrade.CheckVoucherTradeCancel))]
+        public Task<IActionResult> CancelTugboatPayment(int id, string? reason, CancellationToken cancellationToken)
+        {
+            return ChangeTugboatPaymentAsync(id, "Cancel", reason, false, cancellationToken);
+        }
+
+        [HttpPost, ValidateAntiForgeryToken]
+        [Authorize(Roles = "Admin")]
+        public Task<IActionResult> VoidTugboatPayment(int id, string? reason, CancellationToken cancellationToken)
+        {
+            return ChangeTugboatPaymentAsync(id, "Void", reason, false, cancellationToken);
+        }
+
         public IActionResult Index(string? view)
         {
             if (view == nameof(DynamicView.CheckVoucher))
@@ -335,7 +474,9 @@ namespace IBSWeb.Areas.Filpride.Controllers
                             s.CheckVoucherHeaderNo!.ToLower().Contains(searchValue) ||
                             (hasDate && s.Date == date) ||
                             s.Supplier!.SupplierName.ToLower().Contains(searchValue) == true ||
+                            (s.SupplierName != null && s.SupplierName.ToLower().Contains(searchValue)) ||
                             s.Total.ToString().Contains(searchValue) ||
+                            s.CheckAmount.ToString().Contains(searchValue) ||
                             s.Amount!.Any(a => a.ToString().Contains(searchValue)) ||
                             s.Category.ToLower().Contains(searchValue) ||
                             s.CvType!.ToLower().Contains(searchValue) == true ||
@@ -373,6 +514,7 @@ namespace IBSWeb.Areas.Filpride.Controllers
                         x.SupplierName,
                         x.CheckNo,
                         x.Total,
+                        x.CheckAmount,
                         x.Status,
                         x.CreatedBy,
                         x.PostedBy,
@@ -1063,6 +1205,11 @@ namespace IBSWeb.Areas.Filpride.Controllers
         [HttpGet]
         public async Task<IActionResult> Edit(int? id, CancellationToken cancellationToken)
         {
+            if (await _tugboatPayments.GetAsync((id ?? 0), cancellationToken) != null)
+            {
+                return BadRequest("AP Other Tugs drafts are corrected by cancel-and-recreate. Open the payment preview.");
+            }
+
             if (id == null)
             {
                 return NotFound();
@@ -1184,6 +1331,11 @@ namespace IBSWeb.Areas.Filpride.Controllers
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> Edit(CheckVoucherTradeViewModel viewModel, IFormFile? file, CancellationToken cancellationToken)
         {
+            if (await _tugboatPayments.GetAsync(viewModel.CVId, cancellationToken) != null)
+            {
+                return BadRequest("AP Other Tugs drafts are corrected by cancel-and-recreate. Open the payment preview.");
+            }
+
 
             viewModel.PONo = (await _unitOfWork.FilpridePurchaseOrder
                     .GetAllAsync(p => !p.IsSubPo, cancellationToken))
@@ -1673,6 +1825,15 @@ namespace IBSWeb.Areas.Filpride.Controllers
                 return NotFound();
             }
 
+            if (header.CvType == nameof(CVType.OtherTugs))
+            {
+                var paymentVoucher = await _tugboatPayments.GetAsync(id.Value, cancellationToken);
+                if (paymentVoucher == null) { return NotFound(); }
+                await _unitOfWork.FilprideAuditTrail.AddAsync(new FilprideAuditTrail(GetUserFullName(), $"Preview AP Other Tugs voucher {header.CheckVoucherHeaderNo}", "Check Voucher"), cancellationToken);
+                await _unitOfWork.SaveAsync(cancellationToken);
+                return TugboatVoucherView(paymentVoucher);
+            }
+
             var details = await _dbContext.FilprideCheckVoucherDetails
                 .Where(cvd => cvd.CheckVoucherHeaderId == header.CheckVoucherHeaderId)
                 .ToListAsync(cancellationToken);
@@ -1708,6 +1869,20 @@ namespace IBSWeb.Areas.Filpride.Controllers
                                         .Distinct()
                                         .ToArray()
                                     ?? Array.Empty<string>();
+                if (header.CvType == nameof(CVType.Commission))
+                {
+                    var msapPayments = await _dbContext.FilprideMsapCommissionPayments
+                        .AsNoTracking()
+                        .Where(p => p.CheckVoucherHeaderId == header.CheckVoucherHeaderId)
+                        .ToListAsync(cancellationToken);
+                    if (msapPayments.Count > 0)
+                    {
+                        ViewData["IsMsapCommission"] = true;
+                        ViewData["MsapCosNumbers"] = await _msapCommissionPayments.GetCosNumbersAsync(
+                            msapPayments.Select(p => p.MsapBillingId),
+                            cancellationToken);
+                    }
+                }
             }
 
             var viewModel = new CheckVoucherVM
@@ -1730,6 +1905,11 @@ namespace IBSWeb.Areas.Filpride.Controllers
         [Authorize(Policy = nameof(CheckVoucherTrade.CheckVoucherTradePreview))]
         public async Task<IActionResult> Printed(int id, int? supplierId, CancellationToken cancellationToken)
         {
+            if (await _tugboatPayments.GetAsync(id, cancellationToken) != null)
+            {
+                return BadRequest("Use the protected AP Other Tugs print action on its preview page.");
+            }
+
             var cv = await _unitOfWork.FilprideCheckVoucher
                 .GetAsync(x => x.CheckVoucherHeaderId == id, cancellationToken);
 
@@ -1766,6 +1946,11 @@ namespace IBSWeb.Areas.Filpride.Controllers
         [Authorize(Policy = nameof(CheckVoucherTrade.CheckVoucherTradePost))]
         public async Task<IActionResult> Post(int id, int? supplierId, CancellationToken cancellationToken)
         {
+            if (await _tugboatPayments.GetAsync(id, cancellationToken) != null)
+            {
+                return BadRequest("Use the protected AP Other Tugs payment actions on its preview page.");
+            }
+
             var modelHeader = await _unitOfWork.FilprideCheckVoucher.GetAsync(cv => cv.CheckVoucherHeaderId == id, cancellationToken);
 
             if (modelHeader == null)
@@ -1868,6 +2053,8 @@ namespace IBSWeb.Areas.Filpride.Controllers
 
                 #endregion Add amount paid for the advances if applicable
 
+                await _msapCommissionPayments.ValidateBeforePostAsync(modelHeader, modelDetails, cancellationToken);
+
                 await _unitOfWork.FilprideCheckVoucher.PostAsync(modelHeader, modelDetails, cancellationToken);
 
                 #region --Audit Trail Recording
@@ -1897,6 +2084,11 @@ namespace IBSWeb.Areas.Filpride.Controllers
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> Cancel(int id, string? cancellationRemarks, CancellationToken cancellationToken)
         {
+            if (await _tugboatPayments.GetAsync(id, cancellationToken) != null)
+            {
+                return await ChangeTugboatPaymentAsync(id, "Cancel", cancellationRemarks, true, cancellationToken);
+            }
+
             var model = await _unitOfWork.FilprideCheckVoucher
                 .GetAsync(cv => cv.CheckVoucherHeaderId == id, cancellationToken);
 
@@ -1909,10 +2101,17 @@ namespace IBSWeb.Areas.Filpride.Controllers
 
             try
             {
+                if (model.PostedBy != null && await _msapCommissionPayments.IsMsapCommissionVoucherAsync(id, cancellationToken))
+                {
+                    throw new InvalidOperationException("Void a posted MSAP commission voucher instead of cancelling it.");
+                }
+
                 model.CanceledBy = GetUserFullName();
                 model.CanceledDate = DateTimeHelper.GetCurrentPhilippineTime();
                 model.Status = nameof(Status.Canceled);
                 model.CancellationRemarks = cancellationRemarks;
+
+                await _msapCommissionPayments.ReleaseAllocationsAsync(id, model.CanceledDate.Value, cancellationToken);
 
                 #region -- Recalculate payment of RR's or DR's
 
@@ -1976,6 +2175,11 @@ namespace IBSWeb.Areas.Filpride.Controllers
         [Authorize(Roles = "Admin")]
         public async Task<IActionResult> Void(int id, CancellationToken cancellationToken)
         {
+            if (await _tugboatPayments.GetAsync(id, cancellationToken) != null)
+            {
+                return await ChangeTugboatPaymentAsync(id, "Void", "Voided by administrator", true, cancellationToken);
+            }
+
             var model = await _unitOfWork.FilprideCheckVoucher.GetAsync(cv => cv.CheckVoucherHeaderId == id, cancellationToken);
 
             if (model == null)
@@ -1991,6 +2195,8 @@ namespace IBSWeb.Areas.Filpride.Controllers
                 model.VoidedBy = GetUserFullName();
                 model.VoidedDate = DateTimeHelper.GetCurrentPhilippineTime();
                 model.Status = nameof(Status.Voided);
+
+                await _msapCommissionPayments.ReleaseAllocationsAsync(id, model.VoidedDate.Value, cancellationToken);
 
                 await _unitOfWork.GeneralLedger.ReverseEntries(model.CheckVoucherHeaderNo, cancellationToken);
 
@@ -2061,6 +2267,11 @@ namespace IBSWeb.Areas.Filpride.Controllers
         [Authorize(Policy = nameof(CheckVoucherTrade.CheckVoucherTradeUnpost))]
         public async Task<IActionResult> Unpost(int id, CancellationToken cancellationToken)
         {
+            if (await _tugboatPayments.GetAsync(id, cancellationToken) != null)
+            {
+                return BadRequest("Use the protected AP Other Tugs payment actions on its preview page.");
+            }
+
             var cvHeader = await _unitOfWork.FilprideCheckVoucher.GetAsync(cv => cv.CheckVoucherHeaderId == id, cancellationToken);
 
             if (cvHeader == null)
@@ -2205,6 +2416,22 @@ namespace IBSWeb.Areas.Filpride.Controllers
                 worksheet3.Cells["X1"].Value = "CanceledDate";
                 worksheet3.Cells["Y1"].Value = "VoidedBy";
                 worksheet3.Cells["Z1"].Value = "VoidedDate";
+                worksheet3.Cells["AA1"].Value = "SupplierName";
+                worksheet3.Cells["AB1"].Value = "SupplierAddress";
+                worksheet3.Cells["AC1"].Value = "SupplierTin";
+                worksheet3.Cells["AD1"].Value = "ProductName";
+                worksheet3.Cells["AE1"].Value = "SupplierSalesOrderNo";
+                worksheet3.Cells["AF1"].Value = "Status";
+                worksheet3.Cells["AG1"].Value = "IsSubPo";
+                worksheet3.Cells["AH1"].Value = "SubPoSeries";
+                worksheet3.Cells["AI1"].Value = "CustomerId";
+                worksheet3.Cells["AJ1"].Value = "OldPoNo";
+                worksheet3.Cells["AK1"].Value = "TriggerDate";
+                worksheet3.Cells["AL1"].Value = "UnTriggeredQuantity";
+                worksheet3.Cells["AM1"].Value = "PickUpPointId";
+                worksheet3.Cells["AN1"].Value = "VatType";
+                worksheet3.Cells["AO1"].Value = "TaxType";
+                worksheet3.Cells["AP1"].Value = "TypeOfPurchase";
 
                 #endregion -- Purchase Order Table Header --
 
@@ -2242,6 +2469,15 @@ namespace IBSWeb.Areas.Filpride.Controllers
                 worksheet4.Cells["AB1"].Value = "CanceledDate";
                 worksheet4.Cells["AC1"].Value = "VoidedBy";
                 worksheet4.Cells["AD1"].Value = "VoidedDate";
+                worksheet4.Cells["AE1"].Value = "SupplierDrNo";
+                worksheet4.Cells["AF1"].Value = "WithdrawalCertificate";
+                worksheet4.Cells["AG1"].Value = "AuthorityToLoadNo";
+                worksheet4.Cells["AH1"].Value = "DeliveryReceiptId";
+                worksheet4.Cells["AI1"].Value = "Status";
+                worksheet4.Cells["AJ1"].Value = "IsCostUpdated";
+                worksheet4.Cells["AK1"].Value = "OldRRNo";
+                worksheet4.Cells["AL1"].Value = "CostBasedOnSoa";
+                worksheet4.Cells["AM1"].Value = "TaxPercentage";
 
                 #endregion -- Receving Report Table Header --
 
@@ -2288,6 +2524,28 @@ namespace IBSWeb.Areas.Filpride.Controllers
                 worksheet.Cells["AK1"].Value = "CanceledDate";
                 worksheet.Cells["AL1"].Value = "VoidedBy";
                 worksheet.Cells["AM1"].Value = "VoidedDate";
+                worksheet.Cells["AN1"].Value = "OldCvNo";
+                worksheet.Cells["AO1"].Value = "SupplierName";
+                worksheet.Cells["AP1"].Value = "BankAccountName";
+                worksheet.Cells["AQ1"].Value = "BankAccountNumber";
+                worksheet.Cells["AR1"].Value = "Status";
+                worksheet.Cells["AS1"].Value = "IsDocumentedByOtherCompany";
+                worksheet.Cells["AT1"].Value = "DocumentedByCompanyName";
+                worksheet.Cells["AU1"].Value = "SupportingFileSavedFileName";
+                worksheet.Cells["AV1"].Value = "SupportingFileSavedUrl";
+                worksheet.Cells["AW1"].Value = "DcpDate";
+                worksheet.Cells["AX1"].Value = "DcrDate";
+                worksheet.Cells["AY1"].Value = "IsAdvances";
+                worksheet.Cells["AZ1"].Value = "IsEmployeeAdvance";
+                worksheet.Cells["BA1"].Value = "Address";
+                worksheet.Cells["BB1"].Value = "Tin";
+                worksheet.Cells["BC1"].Value = "VatType";
+                worksheet.Cells["BD1"].Value = "TaxType";
+                worksheet.Cells["BE1"].Value = "TaxPercent";
+                worksheet.Cells["BF1"].Value = "IsPayroll";
+                worksheet.Cells["BG1"].Value = "LiquidationDate";
+                worksheet.Cells["BH1"].Value = "ApprovedBy";
+                worksheet.Cells["BI1"].Value = "ApprovedDate";
 
                 #endregion -- Check Voucher Header Table Header --
 
@@ -2308,6 +2566,10 @@ namespace IBSWeb.Areas.Filpride.Controllers
                 worksheet2.Cells["K1"].Value = "EwtPercent";
                 worksheet2.Cells["L1"].Value = "IsUserSelected";
                 worksheet2.Cells["M1"].Value = "IsVatable";
+                worksheet2.Cells["N1"].Value = "IsDisplayEntry";
+                worksheet2.Cells["O1"].Value = "SubAccountType";
+                worksheet2.Cells["P1"].Value = "SubAccountId";
+                worksheet2.Cells["Q1"].Value = "SubAccountName";
 
                 #endregion -- Check Voucher Details Table Header --
 
@@ -2384,6 +2646,28 @@ namespace IBSWeb.Areas.Filpride.Controllers
                     worksheet.Cells[row, 37].Value = item.CanceledDate?.ToString("yyyy-MM-dd HH:mm:ss.ffffff") ?? null;
                     worksheet.Cells[row, 38].Value = item.VoidedBy;
                     worksheet.Cells[row, 39].Value = item.VoidedDate?.ToString("yyyy-MM-dd HH:mm:ss.ffffff") ?? null;
+                    worksheet.Cells[row, 40].Value = item.OldCvNo;
+                    worksheet.Cells[row, 41].Value = item.SupplierName;
+                    worksheet.Cells[row, 42].Value = item.BankAccountName;
+                    worksheet.Cells[row, 43].Value = item.BankAccountNumber;
+                    worksheet.Cells[row, 44].Value = item.Status;
+                    worksheet.Cells[row, 45].Value = item.IsDocumentedByOtherCompany;
+                    worksheet.Cells[row, 46].Value = item.DocumentedByCompanyName;
+                    worksheet.Cells[row, 47].Value = item.SupportingFileSavedFileName;
+                    worksheet.Cells[row, 48].Value = item.SupportingFileSavedUrl;
+                    worksheet.Cells[row, 49].Value = item.DcpDate?.ToString("yyyy-MM-dd") ?? null;
+                    worksheet.Cells[row, 50].Value = item.DcrDate?.ToString("yyyy-MM-dd") ?? null;
+                    worksheet.Cells[row, 51].Value = item.IsAdvances;
+                    worksheet.Cells[row, 52].Value = item.IsEmployeeAdvance;
+                    worksheet.Cells[row, 53].Value = item.Address;
+                    worksheet.Cells[row, 54].Value = item.Tin;
+                    worksheet.Cells[row, 55].Value = item.VatType;
+                    worksheet.Cells[row, 56].Value = item.TaxType;
+                    worksheet.Cells[row, 57].Value = item.TaxPercent;
+                    worksheet.Cells[row, 58].Value = item.IsPayroll;
+                    worksheet.Cells[row, 59].Value = item.LiquidationDate?.ToString("yyyy-MM-dd") ?? null;
+                    worksheet.Cells[row, 60].Value = item.ApprovedBy;
+                    worksheet.Cells[row, 61].Value = item.ApprovedDate?.ToString("yyyy-MM-dd HH:mm:ss.ffffff") ?? null;
 
                     row++;
                 }
@@ -2464,6 +2748,28 @@ namespace IBSWeb.Areas.Filpride.Controllers
                     worksheet.Cells[row, 37].Value = item.CanceledDate?.ToString("yyyy-MM-dd HH:mm:ss.ffffff") ?? null;
                     worksheet.Cells[row, 38].Value = item.VoidedBy;
                     worksheet.Cells[row, 39].Value = item.VoidedDate?.ToString("yyyy-MM-dd HH:mm:ss.ffffff") ?? null;
+                    worksheet.Cells[row, 40].Value = item.OldCvNo;
+                    worksheet.Cells[row, 41].Value = item.SupplierName;
+                    worksheet.Cells[row, 42].Value = item.BankAccountName;
+                    worksheet.Cells[row, 43].Value = item.BankAccountNumber;
+                    worksheet.Cells[row, 44].Value = item.Status;
+                    worksheet.Cells[row, 45].Value = item.IsDocumentedByOtherCompany;
+                    worksheet.Cells[row, 46].Value = item.DocumentedByCompanyName;
+                    worksheet.Cells[row, 47].Value = item.SupportingFileSavedFileName;
+                    worksheet.Cells[row, 48].Value = item.SupportingFileSavedUrl;
+                    worksheet.Cells[row, 49].Value = item.DcpDate?.ToString("yyyy-MM-dd") ?? null;
+                    worksheet.Cells[row, 50].Value = item.DcrDate?.ToString("yyyy-MM-dd") ?? null;
+                    worksheet.Cells[row, 51].Value = item.IsAdvances;
+                    worksheet.Cells[row, 52].Value = item.IsEmployeeAdvance;
+                    worksheet.Cells[row, 53].Value = item.Address;
+                    worksheet.Cells[row, 54].Value = item.Tin;
+                    worksheet.Cells[row, 55].Value = item.VatType;
+                    worksheet.Cells[row, 56].Value = item.TaxType;
+                    worksheet.Cells[row, 57].Value = item.TaxPercent;
+                    worksheet.Cells[row, 58].Value = item.IsPayroll;
+                    worksheet.Cells[row, 59].Value = item.LiquidationDate?.ToString("yyyy-MM-dd") ?? null;
+                    worksheet.Cells[row, 60].Value = item.ApprovedBy;
+                    worksheet.Cells[row, 61].Value = item.ApprovedDate?.ToString("yyyy-MM-dd HH:mm:ss.ffffff") ?? null;
 
                     row++;
                 }
@@ -2510,6 +2816,10 @@ namespace IBSWeb.Areas.Filpride.Controllers
                     worksheet2.Cells[cvdRow, 11].Value = item.EwtPercent;
                     worksheet2.Cells[cvdRow, 12].Value = item.IsUserSelected;
                     worksheet2.Cells[cvdRow, 13].Value = item.IsVatable;
+                    worksheet2.Cells[cvdRow, 14].Value = item.IsDisplayEntry;
+                    worksheet2.Cells[cvdRow, 15].Value = item.SubAccountType?.ToString();
+                    worksheet2.Cells[cvdRow, 16].Value = item.SubAccountId;
+                    worksheet2.Cells[cvdRow, 17].Value = item.SubAccountName;
 
                     cvdRow++;
                 }
@@ -2538,6 +2848,10 @@ namespace IBSWeb.Areas.Filpride.Controllers
                     worksheet2.Cells[cvdRow, 11].Value = item.EwtPercent;
                     worksheet2.Cells[cvdRow, 12].Value = item.IsUserSelected;
                     worksheet2.Cells[cvdRow, 13].Value = item.IsVatable;
+                    worksheet2.Cells[cvdRow, 14].Value = item.IsDisplayEntry;
+                    worksheet2.Cells[cvdRow, 15].Value = item.SubAccountType?.ToString();
+                    worksheet2.Cells[cvdRow, 16].Value = item.SubAccountId;
+                    worksheet2.Cells[cvdRow, 17].Value = item.SubAccountName;
 
                     cvdRow++;
                 }
@@ -2598,6 +2912,15 @@ namespace IBSWeb.Areas.Filpride.Controllers
                     worksheet4.Cells[rrRow, 28].Value = item.CanceledDate?.ToString("yyyy-MM-dd HH:mm:ss.ffffff") ?? null;
                     worksheet4.Cells[rrRow, 29].Value = item.VoidedBy;
                     worksheet4.Cells[rrRow, 30].Value = item.VoidedDate?.ToString("yyyy-MM-dd HH:mm:ss.ffffff") ?? null;
+                    worksheet4.Cells[rrRow, 31].Value = item.SupplierDrNo;
+                    worksheet4.Cells[rrRow, 32].Value = item.WithdrawalCertificate;
+                    worksheet4.Cells[rrRow, 33].Value = item.AuthorityToLoadNo;
+                    worksheet4.Cells[rrRow, 34].Value = item.DeliveryReceiptId;
+                    worksheet4.Cells[rrRow, 35].Value = item.Status;
+                    worksheet4.Cells[rrRow, 36].Value = item.IsCostUpdated;
+                    worksheet4.Cells[rrRow, 37].Value = item.OldRRNo;
+                    worksheet4.Cells[rrRow, 38].Value = item.CostBasedOnSoa;
+                    worksheet4.Cells[rrRow, 39].Value = item.TaxPercentage;
 
                     rrRow++;
                 }
@@ -2648,19 +2971,27 @@ namespace IBSWeb.Areas.Filpride.Controllers
                     worksheet3.Cells[poRow, 24].Value = item.CanceledDate?.ToString("yyyy-MM-dd HH:mm:ss.ffffff") ?? null;
                     worksheet3.Cells[poRow, 25].Value = item.VoidedBy;
                     worksheet3.Cells[poRow, 26].Value = item.VoidedDate?.ToString("yyyy-MM-dd HH:mm:ss.ffffff") ?? null;
+                    worksheet3.Cells[poRow, 27].Value = item.SupplierName;
+                    worksheet3.Cells[poRow, 28].Value = item.SupplierAddress;
+                    worksheet3.Cells[poRow, 29].Value = item.SupplierTin;
+                    worksheet3.Cells[poRow, 30].Value = item.ProductName;
+                    worksheet3.Cells[poRow, 31].Value = item.SupplierSalesOrderNo;
+                    worksheet3.Cells[poRow, 32].Value = item.Status;
+                    worksheet3.Cells[poRow, 33].Value = item.IsSubPo;
+                    worksheet3.Cells[poRow, 34].Value = item.SubPoSeries;
+                    worksheet3.Cells[poRow, 35].Value = item.CustomerId;
+                    worksheet3.Cells[poRow, 36].Value = item.OldPoNo;
+                    worksheet3.Cells[poRow, 37].Value = item.TriggerDate.ToString("yyyy-MM-dd");
+                    worksheet3.Cells[poRow, 38].Value = item.UnTriggeredQuantity;
+                    worksheet3.Cells[poRow, 39].Value = item.PickUpPointId;
+                    worksheet3.Cells[poRow, 40].Value = item.VatType;
+                    worksheet3.Cells[poRow, 41].Value = item.TaxType;
+                    worksheet3.Cells[poRow, 42].Value = item.TypeOfPurchase;
 
                     poRow++;
                 }
 
                 #endregion -- Purchase Order Export --
-
-                //Set password in Excel
-                foreach (var excelWorkSheet in package.Workbook.Worksheets)
-                {
-                    excelWorkSheet.Protection.SetPassword("mis123");
-                }
-
-                package.Workbook.Protection.SetPassword("mis123");
 
                 // Convert the Excel package to a byte array
                 var excelBytes = await package.GetAsByteArrayAsync();
@@ -2695,7 +3026,9 @@ namespace IBSWeb.Areas.Filpride.Controllers
 
             CommissionPaymentViewModel model = new()
             {
+                Source = CommissionPaymentViewModel.SourceFilprideDr,
                 Suppliers = await _unitOfWork.GetFilprideCommissioneeListAsyncById(cancellationToken),
+                Representatives = await _msapCommissionPayments.GetRepresentativesSelectListAsync(cancellationToken),
                 BankAccounts = await _unitOfWork.GetFilprideBankAccountListById(cancellationToken),
                 COA = await GetTradeAccountingEntryOptionsAsync(cancellationToken),
                 MinDate = await _unitOfWork.GetMinimumPeriodBasedOnThePostedPeriods(Module.CheckVoucher, cancellationToken)
@@ -2706,6 +3039,20 @@ namespace IBSWeb.Areas.Filpride.Controllers
             return View(model);
         }
 
+        [HttpGet]
+        public async Task<IActionResult> GetMsapRepresentativeCommissions(int representativeId, int? cvId, CancellationToken cancellationToken)
+        {
+            try
+            {
+                var result = await _msapCommissionPayments.GetRepresentativeCommissionsAsync(representativeId, cvId, cancellationToken);
+                return Json(result);
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(ex.Message);
+            }
+        }
+
         [Authorize(Policy = nameof(CheckVoucherTrade.CheckVoucherTradeCreateCommissionPayment))]
         [HttpPost]
         [ValidateAntiForgeryToken]
@@ -2713,6 +3060,7 @@ namespace IBSWeb.Areas.Filpride.Controllers
         {
 
             viewModel.Suppliers = await _unitOfWork.GetFilprideCommissioneeListAsyncById(cancellationToken);
+            viewModel.Representatives = await _msapCommissionPayments.GetRepresentativesSelectListAsync(cancellationToken);
             viewModel.BankAccounts = await _unitOfWork.GetFilprideBankAccountListById(cancellationToken);
             viewModel.COA = await GetTradeAccountingEntryOptionsAsync(cancellationToken);
             viewModel.MinDate = await _unitOfWork.GetMinimumPeriodBasedOnThePostedPeriods(Module.CheckVoucher, cancellationToken);
@@ -2726,6 +3074,43 @@ namespace IBSWeb.Areas.Filpride.Controllers
                 ModelState.AddModelError(string.Empty, documentationError);
             }
             await _documentationService.PrepareAsync(viewModel.Documentation, viewModel.Type, null, cancellationToken);
+
+            if (viewModel.Source == CommissionPaymentViewModel.SourceMsapBilling)
+            {
+                if (!viewModel.RepresentativeId.HasValue || viewModel.RepresentativeId.Value <= 0)
+                {
+                    ModelState.AddModelError(nameof(viewModel.RepresentativeId), "Select an MSAP representative.");
+                }
+                if (viewModel.MsapItems == null || viewModel.MsapItems.Count == 0)
+                {
+                    ModelState.AddModelError(string.Empty, "Select at least one approved MSAP billing commission/incentive item.");
+                }
+
+                if (!ModelState.IsValid)
+                {
+                    TempData["warning"] = "The information provided was invalid.";
+                    return View(viewModel);
+                }
+
+                try
+                {
+                    await _msapCommissionPayments.CreateAsync(viewModel, file, GetUserFullName(), cancellationToken);
+                    TempData["success"] = "MSAP commission check voucher created successfully.";
+                    return RedirectToAction(nameof(Index));
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Failed to create MSAP commission payment. Error: {ErrorMessage}. Created by: {UserName}",
+                        ex.Message, _userManager.GetUserName(User));
+                    TempData["error"] = ex.Message;
+                    return View(viewModel);
+                }
+            }
+
+            if (!viewModel.SupplierId.HasValue || viewModel.SupplierId.Value <= 0)
+            {
+                ModelState.AddModelError(nameof(viewModel.SupplierId), "The Supplier No field is required.");
+            }
 
             if (!ModelState.IsValid)
             {
@@ -3596,6 +3981,11 @@ namespace IBSWeb.Areas.Filpride.Controllers
         [HttpGet]
         public async Task<IActionResult> EditCommissionPayment(int? id, CancellationToken cancellationToken)
         {
+            if (await _tugboatPayments.GetAsync((id ?? 0), cancellationToken) != null)
+            {
+                return BadRequest("AP Other Tugs drafts are corrected by cancel-and-recreate. Open the payment preview.");
+            }
+
             if (id == null)
             {
                 return NotFound();
@@ -3619,21 +4009,35 @@ namespace IBSWeb.Areas.Filpride.Controllers
                         $"Cannot edit this record because the period {existingHeaderModel.Date:MMM yyyy} is already closed.");
                 }
 
+                var msapPayments = await _dbContext.FilprideMsapCommissionPayments
+                    .AsNoTracking()
+                    .Where(p => p.CheckVoucherHeaderId == existingHeaderModel.CheckVoucherHeaderId && p.ReleasedAt == null)
+                    .ToListAsync(cancellationToken);
+                var isMsapCommission = msapPayments.Count > 0;
+
                 CommissionPaymentViewModel model = new()
                 {
                     CvId = existingHeaderModel.CheckVoucherHeaderId,
-                    SupplierId = existingHeaderModel.SupplierId ?? 0,
+                    Source = isMsapCommission
+                        ? CommissionPaymentViewModel.SourceMsapBilling
+                        : CommissionPaymentViewModel.SourceFilprideDr,
+                    SupplierId = existingHeaderModel.SupplierId,
+                    RepresentativeId = isMsapCommission ? msapPayments[0].RepresentativeId : null,
                     Payee = existingHeaderModel.Payee!,
-                    SupplierAddress = existingHeaderModel.Supplier!.SupplierAddress,
-                    SupplierTinNo = existingHeaderModel.Supplier.SupplierTin,
+                    SupplierAddress = existingHeaderModel.Supplier?.SupplierAddress ?? existingHeaderModel.Address ?? string.Empty,
+                    SupplierTinNo = existingHeaderModel.Supplier?.SupplierTin ?? existingHeaderModel.Tin ?? string.Empty,
                     TransactionDate = existingHeaderModel.Date,
                     BankId = existingHeaderModel.BankId,
                     CheckNo = existingHeaderModel.CheckNo!,
                     CheckDate = existingHeaderModel.CheckDate ?? DateOnly.MinValue,
                     Particulars = existingHeaderModel.Particulars!,
                     DRs = [],
+                    MsapItems = msapPayments
+                        .Select(p => new MsapCommissionItemInput { BillingId = p.MsapBillingId, Category = p.Category })
+                        .ToList(),
                     Suppliers =
                         await _unitOfWork.GetFilprideCommissioneeListAsyncById(cancellationToken),
+                    Representatives = await _msapCommissionPayments.GetRepresentativesSelectListAsync(cancellationToken),
                     BankAccounts = await _unitOfWork.GetFilprideBankAccountListById(cancellationToken),
                     COA = await GetTradeAccountingEntryOptionsAsync(cancellationToken),
                     OldCVNo = existingHeaderModel.OldCvNo,
@@ -3656,24 +4060,28 @@ namespace IBSWeb.Areas.Filpride.Controllers
                 model.DefaultPayableAmount = GetDetailAccountAmount(existingDetails, _commissionPayableAccountNo, isDebit: true);
                 model.CashInBankAmount = GetDetailAccountAmount(existingDetails, _cashInBankAccountNo, isDebit: false);
 
-                var getCheckVoucherTradePayment = await _dbContext.FilprideCVTradePayments
-                    .Where(cv => cv.CheckVoucherId == id && cv.DocumentType == "DR")
-                    .ToListAsync(cancellationToken);
-
-                foreach (var item in getCheckVoucherTradePayment)
+                if (!isMsapCommission)
                 {
-                    model.DRs.Add(new DRDetailsViewModel
+                    var getCheckVoucherTradePayment = await _dbContext.FilprideCVTradePayments
+                        .Where(cv => cv.CheckVoucherId == id && cv.DocumentType == "DR")
+                        .ToListAsync(cancellationToken);
+
+                    foreach (var item in getCheckVoucherTradePayment)
                     {
-                        Id = item.DocumentId,
-                        Amount = item.AmountPaid
-                    });
+                        model.DRs.Add(new DRDetailsViewModel
+                        {
+                            Id = item.DocumentId,
+                            Amount = item.AmountPaid
+                        });
+                    }
                 }
 
                 model.AdditionalAccountingEntries = existingDetails
                     .Where(d => d.CheckVoucherHeaderId == existingHeaderModel.CheckVoucherHeaderId &&
                                 !d.IsDisplayEntry &&
                                 d.AccountNo != _commissionPayableAccountNo &&
-                                d.AccountNo != _cashInBankAccountNo)
+                                d.AccountNo != _cashInBankAccountNo &&
+                                (!isMsapCommission || !d.AccountNo.StartsWith("201030", StringComparison.Ordinal)))
                     .Select(d => new CheckVoucherTradeAccountingEntryViewModel
                     {
                         AccountNumber = d.AccountNo,
@@ -3699,8 +4107,14 @@ namespace IBSWeb.Areas.Filpride.Controllers
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> EditCommissionPayment(CommissionPaymentViewModel viewModel, IFormFile? file, CancellationToken cancellationToken)
         {
+            if (await _tugboatPayments.GetAsync(viewModel.CvId, cancellationToken) != null)
+            {
+                return BadRequest("AP Other Tugs drafts are corrected by cancel-and-recreate. Open the payment preview.");
+            }
+
 
             viewModel.Suppliers = await _unitOfWork.GetFilprideCommissioneeListAsyncById(cancellationToken);
+            viewModel.Representatives = await _msapCommissionPayments.GetRepresentativesSelectListAsync(cancellationToken);
             viewModel.BankAccounts = await _unitOfWork.GetFilprideBankAccountListById(cancellationToken);
             viewModel.COA = await GetTradeAccountingEntryOptionsAsync(cancellationToken);
             viewModel.MinDate = await _unitOfWork.GetMinimumPeriodBasedOnThePostedPeriods(Module.CheckVoucher, cancellationToken);
@@ -3713,6 +4127,10 @@ namespace IBSWeb.Areas.Filpride.Controllers
                 return NotFound();
             }
 
+            var isMsapCommission = await _msapCommissionPayments.IsMsapCommissionVoucherAsync(existingHeaderModel.CheckVoucherHeaderId, cancellationToken);
+            viewModel.Source = isMsapCommission
+                ? CommissionPaymentViewModel.SourceMsapBilling
+                : CommissionPaymentViewModel.SourceFilprideDr;
             viewModel.Type = existingHeaderModel.Type;
             string? documentationError = await _documentationService.ValidateAndNormalizeAsync(
                 existingHeaderModel.Type,
@@ -3728,6 +4146,43 @@ namespace IBSWeb.Areas.Filpride.Controllers
                 existingHeaderModel.Type,
                 existingHeaderModel.DocumentedByCompanyName,
                 cancellationToken);
+
+            if (isMsapCommission)
+            {
+                if (!viewModel.RepresentativeId.HasValue || viewModel.RepresentativeId.Value <= 0)
+                {
+                    ModelState.AddModelError(nameof(viewModel.RepresentativeId), "Select an MSAP representative.");
+                }
+                if (viewModel.MsapItems == null || viewModel.MsapItems.Count == 0)
+                {
+                    ModelState.AddModelError(string.Empty, "Select at least one approved MSAP billing commission/incentive item.");
+                }
+
+                if (!ModelState.IsValid)
+                {
+                    TempData["warning"] = "The information provided was invalid.";
+                    return View(viewModel);
+                }
+
+                try
+                {
+                    await _msapCommissionPayments.EditAsync(viewModel, file, GetUserFullName(), cancellationToken);
+                    TempData["success"] = $"Check voucher trade #{existingHeaderModel.CheckVoucherHeaderNo} updated successfully";
+                    return RedirectToAction(nameof(Index));
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Failed to edit MSAP commission payment. Error: {ErrorMessage}. Edited by: {UserName}",
+                        ex.Message, _userManager.GetUserName(User));
+                    TempData["error"] = ex.Message;
+                    return View(viewModel);
+                }
+            }
+
+            if (!viewModel.SupplierId.HasValue || viewModel.SupplierId.Value <= 0)
+            {
+                ModelState.AddModelError(nameof(viewModel.SupplierId), "The Supplier No field is required.");
+            }
 
             if (!ModelState.IsValid)
             {
@@ -4065,6 +4520,11 @@ namespace IBSWeb.Areas.Filpride.Controllers
         [HttpGet]
         public async Task<IActionResult> EditHaulerPayment(int? id, CancellationToken cancellationToken)
         {
+            if (await _tugboatPayments.GetAsync((id ?? 0), cancellationToken) != null)
+            {
+                return BadRequest("AP Other Tugs drafts are corrected by cancel-and-recreate. Open the payment preview.");
+            }
+
             if (id == null)
             {
                 return NotFound();
@@ -4168,6 +4628,11 @@ namespace IBSWeb.Areas.Filpride.Controllers
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> EditHaulerPayment(HaulerPaymentViewModel viewModel, IFormFile? file, CancellationToken cancellationToken)
         {
+            if (await _tugboatPayments.GetAsync(viewModel.CvId, cancellationToken) != null)
+            {
+                return BadRequest("AP Other Tugs drafts are corrected by cancel-and-recreate. Open the payment preview.");
+            }
+
 
             viewModel.Suppliers = await _unitOfWork.GetFilprideHaulerListAsyncById(cancellationToken);
             viewModel.BankAccounts = await _unitOfWork.GetFilprideBankAccountListById(cancellationToken);

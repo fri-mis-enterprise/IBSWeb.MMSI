@@ -4,6 +4,16 @@ const vm = require('node:vm');
 const path = require('node:path');
 const root = path.resolve(__dirname, '../..');
 const read = name => fs.readFileSync(path.join(root, name), 'utf8');
+const billingList = read('IBSWeb/Areas/MSAP/Views/Billing/Index.cshtml');
+assert(billingList.includes("label: 'Discard draft'") && billingList.includes('condition: row.canDiscard && canDelete'), 'Only eligible drafts may offer discard.');
+assert(!billingList.includes("label: 'Delete'") && billingList.includes("confirmText: 'Discard draft'"), 'Billing actions must use discard wording.');
+const progressView = read('IBSWeb/Areas/MSAP/Views/Shared/_JobProgress.cshtml');
+assert(progressView.includes('ProcedureEnum.ViewCollections'), 'Collection navigation must check preview access.');
+assert(progressView.includes('step.Stage == JobProgressCalculator.CollectionStage && canViewCollections && collectionIds.Count > 0'),
+    'The Collection node must link saved receipts, including after clearing.');
+assert(progressView.includes('Url.Action("Preview", "Collection", new { area = "MSAP", id = collectionIds[0] })'),
+    'The Collection node must open the saved receipt preview.');
+assert(progressView.includes('asp-action="Preview" asp-route-id="@collectionId"'), 'Each linked receipt must be accessible.');
 let selector;
 vm.runInNewContext(read('IBSWeb/wwwroot/msap/js/schedule-confirmation.js'), {
     document: { querySelectorAll: value => { selector = value; return []; }, getElementById: () => null }
@@ -16,6 +26,8 @@ for (const view of ['Billing/Create', 'Collection/Create', 'Collection/Edit']) {
     assert(source.includes('~/msap/js/job-progress.js'), `${view} must load the progress script.`);
 }
 (async () => {
+    assert(!fs.existsSync(path.join(root, 'IBSWeb/Areas/MSAP/Views/Billing/Edit.cshtml')), 'The retired billing editor must remain removed.');
+
     const window = {};
     const pending = [];
     vm.runInNewContext(read('IBSWeb/wwwroot/msap/js/job-progress.js'), {

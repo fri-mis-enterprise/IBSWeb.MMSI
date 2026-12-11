@@ -54,7 +54,8 @@ namespace Checks.MSAP
                     .AddDefaultIdentity<ApplicationUser>().AddRoles<IdentityRole>().AddEntityFrameworkStores<ApplicationDbContext>()
                     .Services.BuildServiceProvider();
                 await using var original = migrationServices.GetRequiredService<ApplicationDbContext>();
-                await original.Database.MigrateAsync();
+                // Payment-link triggers require MSAP tables before the remaining shared migrations.
+                await original.Database.MigrateAsync("20261020094302_AddTugboatWorkspaceOwnership");
                 var originalAudit = new FilprideAuditTrail("check", "Base entry with overlapping reference", "COS");
                 original.FilprideAuditTrails.Add(originalAudit);
                 original.Users.Add(new ApplicationUser { Id = "shared-check", UserName = "shared-check", Name = "Shared User", Department = "MIS" });
@@ -69,6 +70,7 @@ namespace Checks.MSAP
                 await module.Database.MigrateAsync(module.Database.GetMigrations().First());
                 await module.Database.ExecuteSqlRawAsync("INSERT INTO msap.msap_ports (port_number, port_name, has_sbma) VALUES ('ZZZ', 'Prefix migration check', false)");
                 await module.Database.MigrateAsync();
+                Check(await SchemaAsync(settings.ConnectionString) == before, "MSAP migration changed public schema.");
                 Check(await module.MsapPorts.AnyAsync(port => port.PortNumber == "ZZZ" && port.PortName == "Prefix migration check"),
                     "Table prefix migration lost existing data.");
                 Console.WriteLine("PASS: mmsi table renames preserve existing MSAP records.");
@@ -92,6 +94,7 @@ namespace Checks.MSAP
                 module.MsapUserAccesses.Remove(migrationAccess);
                 await module.SaveChangesAsync();
                 Console.WriteLine("PASS: approval migration upgrade/downgrade preserves existing grants and defaults all new approvals to false.");
+                Check(await SchemaAsync(settings.ConnectionString) == before, "MSAP migration changed public schema.");
                 using var seedServices = new ServiceCollection().AddSingleton(module).BuildServiceProvider();
                 await DbSeeder.SeedAsync(seedServices);
                 await DbSeeder.SeedAsync(seedServices);
@@ -104,12 +107,13 @@ namespace Checks.MSAP
                     .Services.BuildServiceProvider();
                 var users = identityServices.GetRequiredService<UserManager<ApplicationUser>>();
                 var dashboardWork = new UnitOfWork(module, original);
-                Check(!await module.Terms.AnyAsync(), "MSAP seeded an independent payment terms list.");
-                List<SelectListItem> paymentTerms = await dashboardWork.Terms.GetFilprideTermsListAsyncByCode();
-                Check(paymentTerms.Select(term => term.Value).SequenceEqual(new[] { "CHECK17", "COD", "M15" }),
-                    "MSAP term selection does not use Filpride terms.");
+                Check(await module.Terms.AnyAsync(), "MSAP did not seed its own payment terms list.");
+                List<SelectListItem> paymentTerms = await dashboardWork.Terms.GetTermsListAsyncByCode();
+                Check(paymentTerms.Any(term => term.Value == "COD") && paymentTerms.Any(term => term.Value == "M15")
+                    && !paymentTerms.Any(term => term.Value == "CHECK17"),
+                    "MSAP term selection must use MSAP terms rather than Filpride terms.");
                 Check(await dashboardWork.Terms.ComputeDueDateAsync("M15", new DateOnly(2026, 10, 6)) == new DateOnly(2026, 11, 15),
-                    "Shared month-based due-date calculation changed.");
+                    "MSAP month-based due-date calculation changed.");
                 await RoleCheck.RunAsync(users, identityServices.GetRequiredService<RoleManager<IdentityRole>>(), dashboardWork);
                 if (customerDiscountOnly)
                 {
@@ -126,11 +130,13 @@ namespace Checks.MSAP
                     await TicketLinkageCheck.RunAsync(module);
                     return;
                 }
+                await original.Database.MigrateAsync();
+                before = await SchemaAsync(settings.ConnectionString);
                 var roles = new RoleService(users);
-                var access = new AccessControlService(users, new UserAccessService(dashboardWork, users, roles, NullLogger<UserAccessService>.Instance));
-                var dashboard = new IBSWeb.Areas.MSAP.Controllers.HomeController(users, module, access, new DashboardService(module,
+                var access = new AccessControlService(new UserAccessService(dashboardWork, users, roles, NullLogger<UserAccessService>.Instance));
+                var dashboard = new IBSWeb.Areas.MSAP.Controllers.HomeController(users, dashboardWork, access, new DashboardService(module,
                     new VesselScheduleService(dashboardWork, new CustomerOrderSlipService(dashboardWork, NullLogger<CustomerOrderSlipService>.Instance), NullLogger<VesselScheduleService>.Instance),
-                    NullLogger<DashboardService>.Instance));
+                    NullLogger<DashboardService>.Instance), null!);
                 var identity = new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "shared-check"), new Claim("Company", "Filpride")], "check");
                 dashboard.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(identity) } };
                 Check(await dashboard.Index(default) is ForbidResult, "An unassigned shared user entered the MSAP dashboard.");
@@ -169,7 +175,7 @@ namespace Checks.MSAP
                 var vessel = new Vessel { VesselNumber = "0001", VesselName = "Check Vessel", VesselType = "Cargo" };
                 var port = new Port { PortNumber = "001", PortName = "Check Port" };
                 var terminal = new Terminal { TerminalNumber = "001", TerminalName = "Check Terminal", Port = port };
-                var tug = new Tugboat { TugboatNumber = "001", TugboatName = "Check Tug", Port = port, IsCompanyOwned = true };
+                var tug = new Tugboat { TugboatNumber = "001", TugboatName = "Check Tug", IsCompanyOwned = true };
                 var maritimeService = new Service { ServiceNumber = "001", ServiceName = "Check Service" };
                 module.AddRange(customer, vessel, port, terminal, tug, maritimeService);
                 await module.SaveChangesAsync();
@@ -187,8 +193,29 @@ namespace Checks.MSAP
                 Check(timeline.Count == 1 && timeline[0].DocumentType == "COS", "MSAP timeline mixed records with overlapping IDs.");
 
                 var dispatchService = new DispatchTicketService(work, storage, NullLogger<DispatchTicketService>.Instance);
+                var master = new TugMaster { TugMasterNumber = "DB01", TugMasterName = "Database check master" };
+                var schedule = new VesselSchedule
+                {
+                    CustomerOrderSlipId = job.CustomerOrderSlipId, CustomerId = customer.CustomerId, VesselId = vessel.VesselId,
+                    PortId = port.PortId, TerminalId = terminal.TerminalId, VoyageNumber = "DB-CHECK",
+                    PlannedStart = job.Date.ToDateTime(new TimeOnly(8, 0)), PlannedEnd = job.Date.ToDateTime(new TimeOnly(9, 0)),
+                    Status = MsapConstants.VesselScheduleStatus.Confirmed, ApprovedRevision = 1,
+                    ApprovedByUserId = "shared-check", ApprovedAt = DateTimeHelper.GetCurrentPhilippineTime(),
+                    AssignedTugboatIds = System.Text.Json.JsonSerializer.Serialize(new[] { tug.TugboatId }),
+                    ServiceEntries = [new VesselScheduleServiceEntry
+                    {
+                        TugboatId = tug.TugboatId, ServiceId = maritimeService.ServiceId,
+                        TariffBasis = IBS.Models.MSAP.Enums.TariffChargeBasis.PerMove,
+                        BafMethod = IBS.Models.MSAP.Enums.BafCalculationMethod.PerHour,
+                        ManualTariffRate = 100m, ManualBafRate = 0m
+                    }]
+                };
+                module.AddRange(master, schedule);
+                await module.SaveChangesAsync();
                 var dispatch = await dispatchService.CreateDispatchTicketAsync(new DispatchTicketViewModel
                 {
+                    VesselScheduleServiceEntryId = schedule.ServiceEntries[0].VesselScheduleServiceEntryId,
+                    TugMasterId = master.TugMasterId, Date = job.Date,
                     CustomerOrderSlipId = job.CustomerOrderSlipId, DispatchNumber = "D-CHECK", TugBoatId = tug.TugboatId, ServiceId = maritimeService.ServiceId,
                     DateLeft = job.Date, TimeLeft = new TimeOnly(8, 0), DateArrived = job.Date, TimeArrived = new TimeOnly(9, 0)
                 }, null, null, "check", default);
@@ -213,6 +240,10 @@ namespace Checks.MSAP
                 Check((await audits.GetAuditTrailsByEntityAsync("Billing", bill.MsapBillingId, default)).Any(a => a.ReferenceNumber == bill.MsapBillingNumber), "Billing creation audit lost its ID.");
                 Check(!(await billingService.PostBillingAsync(bill.MsapBillingId, "check", default, "denied", bill.Revision)).IsSuccess,
                     "Billing creation access must not grant final approval.");
+                Check(!(await billingService.PostBillingAsync(bill.MsapBillingId, "check", default, "shared-check", bill.Revision)).IsSuccess,
+                    "Billing must be reviewed before final approval.");
+                var reviewedBill = await billingService.ReviewBillingAsync(bill.MsapBillingId, bill.Revision, "check", "shared-check", default);
+                Check(reviewedBill.IsSuccess, reviewedBill.Message ?? "Billing review failed.");
                 Check(!(await billingService.PostBillingAsync(bill.MsapBillingId, "check", default, "shared-check", bill.Revision + 1)).IsSuccess,
                     "A stale review must not approve a bill.");
                 bill = (await work.Billing.GetAsync(b => b.MsapBillingId == bill.MsapBillingId, default))!;
@@ -243,7 +274,7 @@ namespace Checks.MSAP
                 module.MsapDispatchTickets.Add(splitTicket);
                 await module.SaveChangesAsync();
                 var principal = new Principal { PrincipalNumber = "P001", PrincipalName = "Check Principal", CustomerId = customer.CustomerId,
-                    Address1 = "Principal Address", TIN = "111-111-111-11111", Terms = "CHECK17", IsActive = true };
+                    Address = "Principal Address", TIN = "111-111-111-11111", Terms = "CHECK17", IsActive = true };
                 module.MsapPrincipals.Add(principal);
                 await module.SaveChangesAsync();
                 var undocumented = new Billing
@@ -271,6 +302,7 @@ namespace Checks.MSAP
                     "Basic and BAF did not retain separate linked balances and the principal recipient.");
                 Check((await work.Billing.GetPaidDispatchTicketsAsync(splitBasic!.BafBilling!.MsapBillingId))?.Single().DispatchTicketId == splitTicket.DispatchTicketId,
                     "BAF statement did not reuse the actual service ticket.");
+                Check((await billingService.ReviewBillingAsync(splitBasic!.BafBilling!.MsapBillingId, splitBaf!.Revision, "check", "shared-check", default)).IsSuccess, "BAF could not be reviewed independently.");
                 Check((await billingService.PostBillingAsync(splitBasic!.BafBilling!.MsapBillingId, "check", default, "shared-check", splitBaf!.Revision)).IsSuccess, "BAF could not be posted independently.");
                 Check(await JobProgressCalculator.GetBillingBlockerAsync(work, splitBaf!, JobProgressCalculator.CollectionStage, default) == null,
                     "Posted BAF cannot receive collection while Basic awaits posting.");

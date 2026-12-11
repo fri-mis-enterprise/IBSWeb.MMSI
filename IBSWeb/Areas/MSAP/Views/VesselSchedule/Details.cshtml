@@ -3,20 +3,40 @@
     var closed = Model.Status is MsapConstants.VesselScheduleStatus.Completed or MsapConstants.VesselScheduleStatus.Cancelled;
     var pending = !closed && (!Model.CustomerOrderSlipId.HasValue || Model.ApprovedRevision != Model.Revision || Model.Status == MsapConstants.VesselScheduleStatus.Tentative);
     var canApprove = pending && ViewBag.CanConfirm == true;
+    bool canViewRates = ViewBag.CanConfirm == true || ViewBag.CanManageRates == true;
+    var rateSetup = (object?)ViewBag.RateSetup as ScheduleRateSetupViewModel;
     var reapproval = Model.ApprovedRevision.HasValue;
     ViewData["Title"] = pending ? "Review schedule" : "Schedule details";
     ViewData["IsFullWidth"] = true;
     ViewData["BookingProgressReview"] = pending;
     var tugs = ViewBag.AssignedTugboatModels as List<Tugboat> ?? new List<Tugboat>();
-    var manualEntries = Model.ServiceEntries.Where(entry => entry.ManualTariffRate.HasValue || entry.ManualBafRate.HasValue).ToList();
+    var isIoc = Model.IsIoc ?? Model.Terminal.IsIoc;
+    var iocOverride = isIoc != Model.Terminal.IsIoc;
+    var defaultDiscount = Model.Customer?.DefaultCosDiscountPercent ?? 0;
+    var appliedDiscount = Model.SkipCosDiscount ? 0 : Model.CosDiscountPercent.GetValueOrDefault();
+    var discountOverride = appliedDiscount != defaultDiscount;
+    var subicPort = Model.Port.PortName.Trim().Equals("Subic", StringComparison.OrdinalIgnoreCase)
+        || Model.Port.PortName.Trim().StartsWith("Subic ", StringComparison.OrdinalIgnoreCase);
+    var sbmaOverride = Model.SbmaEnabled != subicPort;
+    var captures = ViewBag.RateCaptures as List<ScheduleRateCaptureViewModel> ?? new List<ScheduleRateCaptureViewModel>();
+    var revisionChanges = (ViewBag.RevisionChanges as List<MsapFieldChange> ?? new List<MsapFieldChange>())
+        .GroupBy(c => c.Field, StringComparer.Ordinal)
+        .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+    var addedTugboatIds = ViewBag.AddedTugboatIds as HashSet<int> ?? new HashSet<int>();
+    var addedEntryIds = ViewBag.AddedServiceEntryIds as HashSet<int> ?? new HashSet<int>();
+    var hasRevisionChanges = pending && reapproval && revisionChanges.Count > 0;
+    var backUrl = ViewBag.ReturnUrl as string ?? Url.Action("Index", new { status = pending ? MsapConstants.VesselScheduleStatus.Tentative : null, date = Model.PlannedStart.ToString("yyyy-MM-dd") });
 }
 <link rel="stylesheet" href="~/msap/css/vessel-schedule.css" asp-append-version="true" />
 <link rel="stylesheet" href="~/msap/css/workflow-ui.css" asp-append-version="true" />
-<div class="schedule-screen-layout app-ui">
+<div class="modern-layout schedule-screen-layout app-ui">
     <partial name="_WorkflowProgress" model="(JobProgressViewModel)ViewBag.JobProgress" />
-    <main class="schedule-main-workspace schedule-review-workspace" id="scheduleReview"
-          data-rate-url="@Url.Action("GetTariffRate")" data-customer-id="@Model.CustomerId"
-          data-terminal-id="@Model.TerminalId" data-planned-start="@Model.PlannedStart.ToString("yyyy-MM-ddTHH:mm")">
+    <main class="modern-container ui-page schedule-main-workspace schedule-review-workspace" id="scheduleReview"
+          data-schedule-id="@Model.VesselScheduleId"
+          data-rate-url="@(canViewRates ? Url.Action("GetTariffRate") : "")" data-customer-id="@Model.CustomerId"
+          data-terminal-id="@Model.TerminalId" data-planned-start="@Model.PlannedStart.ToString("yyyy-MM-ddTHH:mm")"
+          data-vessel-type="@(Model.Vessel?.VesselType ?? Model.VesselType)"
+          data-active-service-count="@Model.ServiceEntries.Count(e => !e.CancelledAt.HasValue && !MsapConstants.IsWateringService(e.Service?.ServiceNumber))">
         <header class="schedule-header-stack ui-page-header">
             <nav aria-label="Breadcrumb">
                 <ol class="ui-breadcrumb">
@@ -36,40 +56,122 @@
                         <button type="submit" class="modern-btn-secondary ui-page-action">Record urgent service</button>
                     </form>
                 }
-                <a asp-action="Index" asp-route-status="@(pending ? MsapConstants.VesselScheduleStatus.Tentative : null)" asp-route-date="@Model.PlannedStart.ToString("yyyy-MM-dd")" class="modern-btn-secondary ui-page-action" data-ui-back>Back</a>
+                @if (Model.Revision > 1 || hasRevisionChanges)
+                {
+                    <a asp-action="Revisions" asp-route-id="@Model.VesselScheduleId" class="modern-btn-secondary ui-page-action">Revision history</a>
+                }
+                <a href="@backUrl" class="modern-btn-secondary ui-page-action" data-ui-back>Back</a>
             </div>
-            <p class="ui-body ui-muted ui-page-description">@(pending ? "Review the booking, service rates and commercial terms before approval." : "Booking details, service requirements and commercial terms.")</p>
+            <p class="ui-body ui-muted ui-page-description">@(canViewRates ? (pending ? "Review the booking, service rates and commercial terms before approval." : "Booking details, service requirements and commercial terms.") : "Booking details, assigned tugboats and expected services.")</p>
             <div class="schedule-status-banner ui-page-description">
                 <span class="schedule-status-pill ui-status @(pending ? "ui-attention" : "")">@(pending ? reapproval ? "Pending reapproval" : "Pending review" : MsapConstants.VesselScheduleStatus.GetDisplayName(Model.Status))</span>
-                <span class="ui-body ui-muted">Booking #@Model.VesselScheduleId@if (Model.Revision > 1) {<text> · Revision @(Model.Revision - 1)</text>}</span>
+                <span class="ui-body ui-muted">Booking #@Model.VesselScheduleId@if (Model.Revision > 1) {<text> · Revision @Model.Revision</text>}</span>
             </div>
         </header>
         <div class="schedule-review-content ui-stack">
             <section class="ui-panel ui-panel--compact ui-stack" aria-labelledby="reviewBookingTitle">
                 <h2 class="ui-section-title" id="reviewBookingTitle">Booking details</h2>
+                @if (hasRevisionChanges)
+                {
+                    <p class="ui-panel ui-body ui-attention">
+                        <strong>Revised for reapproval:</strong>
+                        @string.Join(" · ", revisionChanges.Values.Select(c => string.IsNullOrWhiteSpace(c.Before) ? $"{c.Label}: {c.After}" : $"{c.Label}: {c.Before} → {c.After}"))
+                        <a asp-action="Revisions" asp-route-id="@Model.VesselScheduleId" class="ms-2 font-semibold underline">View full revision comparison →</a>
+                    </p>
+                }
                 <dl class="schedule-review-fields schedule-review-booking-fields">
-                    <div><dt class="ui-caption ui-muted">Customer</dt><dd class="ui-value">@(Model.Customer?.CustomerName ?? "Not selected")</dd></div>
-                    <div><dt class="ui-caption ui-muted">Vessel</dt><dd class="ui-value">@Model.Vessel.VesselName</dd></div>
-                    <div><dt class="ui-caption ui-muted">Port</dt><dd class="ui-value">@Model.Port.PortName</dd></div>
-                    <div><dt class="ui-caption ui-muted">Terminal</dt><dd class="ui-value">@Model.Terminal.TerminalName</dd></div>
-                    <div><dt class="ui-caption ui-muted">Voyage number</dt><dd class="ui-value">@(Model.VoyageNumber ?? "—")</dd></div>
-                    <div><dt class="ui-caption ui-muted">Planned start · Philippine time</dt><dd class="ui-value">@Model.PlannedStart.ToString("dd MMM yyyy, HH:mm")</dd></div>
-                    <div><dt class="ui-caption ui-muted">Planned end · Philippine time</dt><dd class="ui-value">@Model.PlannedEnd.ToString("dd MMM yyyy, HH:mm")</dd></div>
+                    @{
+                        revisionChanges.TryGetValue(nameof(VesselSchedule.CustomerId), out var customerChange);
+                        revisionChanges.TryGetValue(nameof(VesselSchedule.VesselId), out var vesselChange);
+                        revisionChanges.TryGetValue(nameof(VesselSchedule.PortId), out var portChange);
+                        revisionChanges.TryGetValue(nameof(VesselSchedule.TerminalId), out var terminalChange);
+                        revisionChanges.TryGetValue(nameof(VesselSchedule.VoyageNumber), out var voyageChange);
+                        revisionChanges.TryGetValue(nameof(VesselSchedule.PlannedStart), out var plannedStartChange);
+                        revisionChanges.TryGetValue(nameof(VesselSchedule.PlannedEnd), out var plannedEndChange);
+                        string? RevisionUrl(MsapFieldChange? change) => hasRevisionChanges && change != null
+                            ? Url.Action("Revisions", new { id = Model.VesselScheduleId, field = change.Field })
+                            : null;
+                    }
+                    @foreach (var field in new[]
+                    {
+                        (Label: "Customer", Value: Model.Customer?.CustomerName ?? "Not selected", Change: customerChange),
+                        (Label: "Vessel", Value: Model.Vessel?.VesselName ?? "—", Change: vesselChange),
+                        (Label: "Port", Value: Model.Port.PortName, Change: portChange),
+                        (Label: "Terminal", Value: Model.Terminal.TerminalName, Change: terminalChange),
+                        (Label: "Voyage number", Value: Model.VoyageNumber ?? "—", Change: voyageChange),
+                        (Label: "Planned start · Philippine time", Value: Model.PlannedStart.ToString("dd MMM yyyy, HH:mm"), Change: plannedStartChange),
+                        (Label: "Planned end · Philippine time", Value: Model.PlannedEnd.ToString("dd MMM yyyy, HH:mm"), Change: plannedEndChange)
+                    })
+                    {
+                        var url = RevisionUrl(field.Change);
+                        if (url != null)
+                        {
+                            <a href="@url" class="schedule-review-attention schedule-revision-link" title="View revision history for @field.Label">
+                                <dt class="ui-caption ui-muted">@field.Label</dt>
+                                <dd class="ui-value">@field.Value</dd>
+                                <small class="ui-caption">Revised from @field.Change!.Before · Compare →</small>
+                            </a>
+                        }
+                        else
+                        {
+                            <div>
+                                <dt class="ui-caption ui-muted">@field.Label</dt>
+                                <dd class="ui-value">@field.Value</dd>
+                            </div>
+                        }
+                    }
                 </dl>
             </section>
             <section class="ui-panel ui-panel--compact ui-stack" aria-labelledby="reviewCommercialTitle">
-                <h2 class="ui-section-title" id="reviewCommercialTitle">Commercial settings</h2>
+                <h2 class="ui-section-title" id="reviewCommercialTitle">@(canViewRates ? "Commercial settings" : "Operational classification")</h2>
                 <dl class="schedule-review-fields schedule-review-commercial-fields">
-                    <div><dt class="ui-caption ui-muted">Customer discount</dt><dd class="ui-value">@(Model.SkipCosDiscount ? "0% · Skipped" : $"{Model.CosDiscountPercent.GetValueOrDefault():0.##}% · Applied")</dd></div>
-                    <div><dt class="ui-caption ui-muted">Skip discount</dt><dd class="ui-value">@(Model.SkipCosDiscount ? "Yes" : "No")</dd></div>
-                    <div><dt class="ui-caption ui-muted">SBMA share</dt><dd class="ui-value">@(Model.SbmaEnabled ? "Enabled for all tugs" : "Disabled")</dd></div>
+                    @if (canViewRates)
+                    {
+                        <div class="@(discountOverride ? "schedule-review-attention" : "")">
+                            <dt class="ui-caption ui-muted">Customer discount</dt>
+                            <dd class="ui-value">@appliedDiscount.ToString("0.####")%</dd>
+                            <small class="ui-caption">@(discountOverride ? appliedDiscount == 0 ? $"Skipped customer default of {defaultDiscount:0.####}%." : $"Overrides customer default of {defaultDiscount:0.####}%." : "Customer default.")</small>
+                        </div>
+                    }
+                    <div class="@(iocOverride ? "schedule-review-attention" : "")">
+                        <dt class="ui-caption ui-muted">IOC / Non-IOC</dt>
+                        <dd class="ui-value">@(isIoc ? "IOC · Insular Oil Corporation" : "Non-IOC")</dd>
+                        <small class="ui-caption">@(iocOverride ? $"Overrides terminal default ({(Model.Terminal.IsIoc ? "IOC" : "Non-IOC")})." : "Terminal default.")</small>
+                    </div>
+                    <div class="@(sbmaOverride ? "schedule-review-attention" : "")">
+                        <dt class="ui-caption ui-muted">SBMA share · Subic Bay Metropolitan Authority</dt>
+                        <dd class="ui-value">@(Model.SbmaEnabled ? "Enabled for all tugs" : "Disabled")</dd>
+                        <small class="ui-caption">@(sbmaOverride ? $"Overrides port default ({(subicPort ? "enabled for Subic" : "disabled outside Subic")})." : subicPort ? "Subic port default." : "Port default.")</small>
+                    </div>
                 </dl>
             </section>
             <section class="ui-stack" aria-labelledby="reviewServicesTitle">
-                <div class="ui-field">
-                    <h2 class="ui-section-title" id="reviewServicesTitle">Tugboats &amp; services</h2>
-                    <p class="ui-caption ui-muted">Table estimates use the planned date. Final rates use actual service start; actual ticket details are recorded after service.</p>
+                <div class="schedule-section-header">
+                    <div class="ui-field">
+                        <h2 class="ui-section-title" id="reviewServicesTitle">Tugboats &amp; services</h2>
+                        <p class="ui-caption ui-muted">@(canViewRates ? "Table rates use the planned date. Final rates use actual service start; actual ticket details are recorded after service." : "Assigned tugboats and expected services for this booking. Actual ticket details are recorded after service.")</p>
+                    </div>
+                    @if (canViewRates && ViewBag.CanManageRates == true && !closed)
+                    {
+                        int pendingRateCount = rateSetup?.PendingCount ?? 0;
+                        int awaitingRateCount = rateSetup?.AwaitingApprovalCount ?? 0;
+                        bool hasRateAttention = pendingRateCount > 0 || awaitingRateCount > 0;
+                        <a asp-controller="RateUpload" asp-action="Editor" asp-route-scheduleId="@Model.VesselScheduleId" asp-route-mode="combined"
+                           class="@(hasRateAttention ? "modern-btn-primary schedule-rate-editor-cta schedule-rate-editor-cta--attention" : "modern-btn-secondary")">
+                            <span class="material-symbols-outlined" aria-hidden="true">edit_note</span>
+                            <span>Open rate editor</span>
+                            @if (pendingRateCount > 0)
+                            {
+                                <span class="schedule-rate-cta-badge">@pendingRateCount missing</span>
+                            }
+                            else if (awaitingRateCount > 0)
+                            {
+                                <span class="schedule-rate-cta-badge">@awaitingRateCount awaiting approval</span>
+                            }
+                        </a>
+                    }
                 </div>
+                <p id="scheduleSpecialConditionNotice" class="ui-notice" role="status" hidden></p>
                 @if (tugs.Count == 0)
                 {
                     <p class="ui-panel ui-body">No tugboats assigned. Complete the booking before approval.</p>
@@ -77,36 +179,92 @@
                 @foreach (var tug in tugs)
                 {
                     var entries = Model.ServiceEntries.Where(entry => entry.TugboatId == tug.TugboatId).ToList();
-                    <section class="ui-panel ui-stack" aria-label="@tug.TugboatName services">
+                    var isAddedTug = hasRevisionChanges && addedTugboatIds.Contains(tug.TugboatId);
+                    <section class="ui-panel ui-stack @(isAddedTug ? "schedule-review-attention" : "")" aria-label="@tug.TugboatName services">
                         <div class="schedule-review-tug-heading">
                             <h3 class="ui-section-title">@tug.TugboatName</h3>
                             <span class="schedule-pill-badge">@(tug.IsCompanyOwned ? "Company-owned" : "Subcontractor")</span>
+                            @if (isAddedTug)
+                            {
+                                <span class="ui-status ui-attention">Added in revision</span>
+                            }
                             <span class="ui-caption ui-muted">@entries.Count expected services</span>
                         </div>
                         @if (entries.Count == 0)
                         {
                             <p class="ui-body ui-muted">No expected services recorded for this tugboat.</p>
                         }
-                        else
+                        else if (canViewRates)
                         {
                             <div class="schedule-services-table" role="region" aria-label="@tug.TugboatName service rates" tabindex="0">
-                                <table class="schedule-review-table">
-                                    <thead><tr><th>Service</th><th>Tariff basis</th><th>Tariff rate</th><th>BAF method</th><th>BAF rate</th></tr></thead>
+                                <table class="modern-table ui-table schedule-review-table">
+                                    <thead><tr><th>Service</th><th>Tariff rate (₱)</th><th>BAF rate (₱)</th></tr></thead>
                                     <tbody>
                                         @foreach (var entry in entries)
                                         {
-                                            <tr data-review-service="@entry.ServiceId">
-                                                <td>@(entry.Service?.ServiceName ?? $"Service #{entry.ServiceId}")@if (entry.CancelledAt.HasValue) { <small class="ui-caption ui-muted">Cancelled · @entry.CancellationReason</small> }</td>
-                                                <td>@(entry.TariffBasis == TariffChargeBasis.PerMove ? "Per move" : entry.TariffBasis == TariffChargeBasis.PerHour ? "Per hour" : "Not specified")</td>
-                                                <td><span class="@(entry.ManualTariffRate.HasValue ? "schedule-review-manual" : "")" data-review-rate="tariff" data-manual="@entry.ManualTariffRate.HasValue.ToString().ToLowerInvariant()">@(entry.ManualTariffRate.HasValue ? entry.ManualTariffRate.Value.ToString("N2") : "Checking table…")</span><small class="ui-caption ui-muted" data-rate-source>@(entry.ManualTariffRate.HasValue ? "Saved manual rate" : "Table estimate pending")</small></td>
+                                            var isRevisedEntry = hasRevisionChanges && (addedEntryIds.Contains(entry.VesselScheduleServiceEntryId) || addedTugboatIds.Contains(entry.TugboatId));
+                                            var isWatering = MsapConstants.IsWateringService(entry.Service?.ServiceNumber);
+                                            <tr class="@(isRevisedEntry ? "ui-attention" : "")"
+                                                data-review-service="@(isWatering ? null : entry.ServiceId.ToString())"
+                                                data-entry-id="@entry.VesselScheduleServiceEntryId"
+                                                data-watering="@isWatering.ToString().ToLowerInvariant()"
+                                                data-cancelled="@entry.CancelledAt.HasValue.ToString().ToLowerInvariant()">
+                                                <td>@(entry.Service?.ServiceName ?? $"Service #{entry.ServiceId}")@if (isRevisedEntry) { <small class="ui-caption">Revised / added</small> }@if (entry.CancelledAt.HasValue) { <small class="ui-caption ui-muted">Cancelled · @entry.CancellationReason</small> }</td>
+                                                @if (isWatering)
+                                                {
+                                                    <td class="schedule-review-rate-cell">
+                                                        <span class="ui-caption">Rated per ton</span>
+                                                        <small class="ui-caption ui-muted">Entered on dispatch ticket</small>
+                                                    </td>
+                                                    <td class="schedule-review-rate-cell">
+                                                        <span class="ui-caption ui-muted">N/A (No BAF)</span>
+                                                        <small class="ui-caption ui-muted">No BAF on watering</small>
+                                                    </td>
+                                                }
+                                                else
+                                                {
+                                                    <td class="schedule-review-rate-cell">
+                                                        <span data-review-rate="tariff">Checking table…</span>
+                                                        <small class="ui-caption ui-muted" data-rate-source></small>
+                                                        <partial name="_ScheduleRateCapture" model="captures.SingleOrDefault(item => item.EntryId == entry.VesselScheduleServiceEntryId && item.Kind == RateTableKind.Tariff)" />
+                                                    </td>
+                                                    <td class="schedule-review-rate-cell">
+                                                        <span data-review-rate="baf">Checking table…</span>
+                                                        <small class="ui-caption ui-muted" data-rate-source></small>
+                                                        <partial name="_ScheduleRateCapture" model="captures.SingleOrDefault(item => item.EntryId == entry.VesselScheduleServiceEntryId && item.Kind == RateTableKind.BAF)" />
+                                                    </td>
+                                                }
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="schedule-services-table" role="region" aria-label="@tug.TugboatName assigned services" tabindex="0">
+                                <table class="modern-table ui-table schedule-review-table">
+                                    <thead><tr><th>Service</th><th>Status</th></tr></thead>
+                                    <tbody>
+                                        @foreach (var entry in entries)
+                                        {
+                                            var isRevisedEntry = hasRevisionChanges && (addedEntryIds.Contains(entry.VesselScheduleServiceEntryId) || addedTugboatIds.Contains(entry.TugboatId));
+                                            <tr class="@(isRevisedEntry ? "ui-attention" : "")">
+                                                <td>@(entry.Service?.ServiceName ?? $"Service #{entry.ServiceId}")@if (isRevisedEntry) { <small class="ui-caption">Revised / added</small> }</td>
                                                 <td>
-                                                    @(entry.BafMethod == BafCalculationMethod.PerMove ? "Per move" : entry.BafMethod == BafCalculationMethod.PerHour ? "Per hour" : entry.BafMethod.HasValue ? entry.BafMethod.Value.ToString() : "Not specified")
-                                                    @if (entry.BafMethod == BafCalculationMethod.Lumpsum || entry.BafMethod == BafCalculationMethod.Industry)
+                                                    @if (entry.CancelledAt.HasValue)
                                                     {
-                                                        <small class="ui-caption">Approved amount applied once per service</small>
+                                                        <span class="ui-status ui-critical">Cancelled</span>
+                                                        if (!string.IsNullOrWhiteSpace(entry.CancellationReason))
+                                                        {
+                                                            <small class="ui-caption ui-muted">@entry.CancellationReason</small>
+                                                        }
+                                                    }
+                                                    else
+                                                    {
+                                                        <span class="ui-status">Scheduled</span>
                                                     }
                                                 </td>
-                                                <td><span class="@(entry.ManualBafRate.HasValue ? "schedule-review-manual" : "")" data-review-rate="baf" data-manual="@entry.ManualBafRate.HasValue.ToString().ToLowerInvariant()">@(entry.ManualBafRate.HasValue ? entry.ManualBafRate.Value.ToString("N2") : "Checking table…")</span><small class="ui-caption ui-muted" data-rate-source>@(entry.ManualBafRate.HasValue ? "Saved manual rate" : "Table estimate pending")</small></td>
                                             </tr>
                                         }
                                     </tbody>
@@ -120,75 +278,95 @@
                 <h2 class="ui-section-title" id="reviewNotesTitle">Planning notes</h2>
                 <p class="ui-body schedule-note">@(string.IsNullOrWhiteSpace(Model.Notes) ? "No planning notes." : Model.Notes)</p>
             </section>
-            @if (canApprove)
-            {
-                <form asp-action="Confirm" method="post" id="confirmSchedule" class="schedule-bottom-bar schedule-review-footer"
-                      data-reapproval="@reapproval.ToString().ToLowerInvariant()">
-                    <input type="hidden" name="id" value="@Model.VesselScheduleId" />
-                    <input type="hidden" name="reviewedAt" value="@((Model.EditedDate ?? Model.CreatedDate).ToString("O"))" />
-                    <input type="hidden" name="allowConflicts" value="false" />
-                    <span class="ui-caption ui-muted">@(Model.Revision > 1 ? $"Approval applies to Revision {Model.Revision - 1} of this booking." : "Approval applies to this booking.")</span>
-                    <div class="schedule-action-buttons">
-                        <a asp-action="Index" asp-route-status="@(pending ? MsapConstants.VesselScheduleStatus.Tentative : null)" asp-route-date="@Model.PlannedStart.ToString("yyyy-MM-dd")" class="modern-btn-secondary" data-ui-back>Back</a>
-                        <button type="submit" class="ui-button ui-button--primary">@(reapproval ? "Reapprove schedule" : "Approve schedule")</button>
-                    </div>
-                </form>
-            }
         </div>
-        <aside class="schedule-summary-sidebar" aria-label="Review summary">
-            <section class="schedule-summary-card ui-panel ui-stack">
-                <h2 class="ui-section-title">@(pending ? "Review summary" : "Booking summary")</h2>
-                <span class="schedule-status-pill">@(manualEntries.Count > 0 ? "Non-recurring" : "Recurring")</span>
-                <div class="ui-field"><span class="ui-caption ui-muted">Booking reference</span><span class="ui-value">Booking #@Model.VesselScheduleId</span></div>
+        <aside class="schedule-summary-sidebar schedule-details-summary" aria-label="Review summary">
+            <section class="schedule-summary-card schedule-details-card-summary ui-panel ui-stack">
+                <div class="schedule-details-summary-head">
+                    <h2 class="ui-section-title">@(pending ? "Review summary" : "Booking summary")</h2>
+                    <div class="ui-field schedule-details-ref"><span class="ui-caption ui-muted">Booking reference</span><span class="ui-value">Booking #@Model.VesselScheduleId</span></div>
+                </div>
                 <div class="schedule-metrics-list">
                     <div class="schedule-metric-row"><span>Tugboats</span><strong>@tugs.Count</strong></div>
                     <div class="schedule-metric-row"><span>Expected services</span><strong>@Model.ServiceEntries.Count</strong></div>
-                    <div class="schedule-metric-row"><span>Manual tariff rates</span><strong>@Model.ServiceEntries.Count(entry => entry.ManualTariffRate.HasValue)</strong></div>
-                    <div class="schedule-metric-row"><span>Manual BAF rates</span><strong>@Model.ServiceEntries.Count(entry => entry.ManualBafRate.HasValue)</strong></div>
                 </div>
             </section>
-            @if (manualEntries.Count > 0)
-            {
-                <section class="ui-panel ui-stack">
-                    <h2 class="ui-section-title">@(pending ? "Manual rates to review" : "Saved manual rates")</h2>
-                    @foreach (var entry in manualEntries)
-                    {
-                        <div class="ui-field">
-                            <strong class="ui-label">@(entry.Tugboat?.TugboatName ?? $"Tug #{entry.TugboatId}") · @(entry.Service?.ServiceName ?? $"Service #{entry.ServiceId}")</strong>
-                            @if (entry.ManualTariffRate.HasValue) { <span class="ui-body">Tariff: @entry.ManualTariffRate.Value.ToString("N2")</span> }
-                            @if (entry.ManualBafRate.HasValue) { <span class="ui-body">BAF: @entry.ManualBafRate.Value.ToString("N2")</span> }
-                            <span class="ui-caption ui-muted">@(pending ? "Review the saved manual rate and its charging method before approval." : "Saved manual value and charging method.")</span>
-                        </div>
-                    }
-                </section>
-            }
-            <section class="ui-panel ui-stack">
+            <section class="ui-panel ui-stack schedule-details-card-customer">
                 <h2 class="ui-section-title">Customer details</h2>
-                <div class="ui-field"><span class="ui-caption ui-muted">TIN</span><span class="ui-body">@(Model.Customer?.CustomerTin ?? "Not recorded")</span></div>
-                <div class="ui-field"><span class="ui-caption ui-muted">Terms</span><span class="ui-body">@(Model.Customer?.CustomerTerms ?? "Not recorded")</span></div>
-                <p class="ui-caption ui-muted">@(Model.Customer?.CustomerAddress ?? "Address not recorded")</p>
+                <div class="schedule-details-customer-grid">
+                    <div class="ui-field"><span class="ui-caption ui-muted">TIN</span><span class="ui-body">@(Model.Customer?.CustomerTin ?? "Not recorded")</span></div>
+                    <div class="ui-field"><span class="ui-caption ui-muted">Terms</span><span class="ui-body">@(Model.Customer?.CustomerTerms ?? "Not recorded")</span></div>
+                    <p class="ui-caption ui-muted schedule-details-customer-address">@(Model.Customer?.CustomerAddress ?? "Address not recorded")</p>
+                </div>
             </section>
             @if (pending)
             {
-                <section class="ui-panel ui-stack">
+                <section class="ui-panel ui-stack schedule-details-card-after-approval">
                     <h2 class="ui-section-title">After approval</h2>
-                    <p class="ui-body ui-muted">@(reapproval ? "The existing COS is retained and this schedule revision is approved." : "The linked COS is created or retained for this booking. Any urgent tickets are retained and their charges calculated from approved terms.")</p>
-                    @if (!canApprove)
+                    <div class="schedule-details-after-copy">
+                        <p class="ui-body ui-muted">@(reapproval ? "The existing COS is retained and this schedule revision is approved." : "The linked COS is created or retained for this booking. Any urgent tickets are retained and their charges calculated from approved terms.")</p>
+                        @if (!canApprove)
+                        {
+                            <p class="ui-caption ui-muted">Waiting for an authorized reviewer to approve this schedule.</p>
+                        }
+                    </div>
+                </section>
+            }
+            @if (closed || ViewBag.CanEdit == true)
+            {
+                <section class="ui-panel ui-stack schedule-review-actions" aria-labelledby="bookingActionsTitle">
+                    <h2 class="ui-section-title" id="bookingActionsTitle">Booking actions</h2>
+                    @if (!closed && ViewBag.CanEdit == true)
                     {
-                        <p class="ui-caption ui-muted">Waiting for an authorized reviewer to approve this schedule.</p>
+                        <div class="schedule-review-actions-grid">
+                            @if (ViewBag.CanRevise == true)
+                            {
+                                <div class="schedule-action-item ui-stack">
+                                    <h3 class="ui-label">Adjust the booking</h3><p class="ui-body ui-muted">Editing the schedule returns it to Tentative for review and reapproval while preserving the COS. Bookings with actual tickets or billing cannot be revised.</p>
+                                    <a asp-action="Edit" asp-route-id="@Model.VesselScheduleId" asp-route-returnUrl="@(ViewBag.ReturnUrl as string)" class="modern-btn-secondary"><span class="material-symbols-outlined" aria-hidden="true">edit_calendar</span> Revise Schedule</a>
+                                </div>
+                            }
+                            <div class="schedule-action-item schedule-action-cancel">
+                                @if (ViewBag.CanCancel != true)
+                                {
+                                    <h3 class="ui-label">Cancellation unavailable</h3><p class="ui-body ui-muted">Resolve active Dispatch Tickets and billing before cancelling this schedule.</p>
+                                }
+                                else
+                                {
+                                    <h3 class="ui-label">Cancel this booking</h3><p class="ui-body ui-muted">@(Model.CustomerOrderSlipId.HasValue ? "Cancels the schedule and its COS together. Records are retained." : "Release the tug bookings and keep this plan on record.")</p>
+                                    <form asp-action="Cancel" method="post" data-schedule-action="Cancel">
+                                        <input type="hidden" name="id" value="@Model.VesselScheduleId" />
+                                        <button type="submit" class="modern-btn-error"><span class="material-symbols-outlined" aria-hidden="true">event_busy</span> Cancel Booking</button>
+                                    </form>
+                                }
+                            </div>
+                        </div>
+                    }
+                    @if (closed)
+                    {
+                        <p class="ui-body ui-muted">@(Model.Status == MsapConstants.VesselScheduleStatus.Completed ? "Service is completed. Charge calculation, billing approval and collection can continue." : "This booking is cancelled. Schedule changes are no longer available.")</p>
                     }
                 </section>
             }
-            <section class="ui-panel ui-stack schedule-review-actions" aria-labelledby="bookingActionsTitle">
-                <h2 class="ui-section-title" id="bookingActionsTitle">Booking actions</h2>
-                <partial name="_ScheduleActions" model="Model" />
-            </section>
         </aside>
 
-
+        @if (canApprove)
+        {
+            <form asp-action="Confirm" method="post" id="confirmSchedule" class="schedule-bottom-bar schedule-review-footer"
+                  data-reapproval="@reapproval.ToString().ToLowerInvariant()">
+                <input type="hidden" name="id" value="@Model.VesselScheduleId" />
+                <input type="hidden" name="reviewedAt" value="@((Model.EditedDate ?? Model.CreatedDate).ToString("O"))" />
+                <input type="hidden" name="allowConflicts" value="false" />
+                <span class="ui-caption ui-muted">@(Model.Revision > 1 ? $"Approval applies to Revision {Model.Revision} of this booking." : "Approval applies to this booking.")</span>
+                <div class="schedule-action-buttons">
+                    <a href="@backUrl" class="modern-btn-secondary" data-ui-back>Back</a>
+                    <button type="submit" class="modern-btn-primary"><span class="material-symbols-outlined" aria-hidden="true">check_circle</span> @(reapproval ? "Reapprove schedule" : "Approve schedule")</button>
+                </div>
+            </form>
+        }
     </main>
 </div>
 @section Scripts {
+
     <script src="~/msap/js/schedule-confirmation.js" asp-append-version="true"></script>
     <script src="~/msap/js/schedule-actions.js" asp-append-version="true"></script>
 }

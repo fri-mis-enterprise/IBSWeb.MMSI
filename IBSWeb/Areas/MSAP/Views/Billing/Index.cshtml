@@ -1,7 +1,6 @@
 <link rel="stylesheet" href="~/msap/css/workflow-ui.css" asp-append-version="true" />
 @{
 
-
     ViewData["Title"] = "Billing Statements";
     ViewData["IsFullWidth"] = true;
     var jobProgress = ViewBag.JobProgressItems as IEnumerable<JobProgressViewModel>;
@@ -45,7 +44,8 @@
         <!-- Filter Group -->
         <div class="flex flex-wrap gap-2">
             <button id="filterAll" class="modern-btn-secondary active">ALL</button>
-            <button id="filterForPosting" class="modern-btn-secondary">AWAITING APPROVAL</button>
+            <button id="filterForPosting" class="modern-btn-secondary">FOR REVIEW</button>
+            <button id="filterReviewed" class="modern-btn-secondary">FOR APPROVAL</button>
             <button id="filterForCollection" class="modern-btn-secondary">FOR COLLECTION</button>
             <button id="filterCollected" class="modern-btn-secondary">COLLECTED</button>
         </div>
@@ -68,6 +68,7 @@
                         <tr>
                             <th>DATE</th>
                             <th>BILLING #</th>
+                            <th>COS #</th>
                             <th>AMOUNT</th>
                             <th>CUSTOMER</th>
                             <th>PORT - TERMINAL</th>
@@ -83,34 +84,14 @@
     </main>
 </div>
 
-<style>
-    .modern-btn-secondary.active {
-        background-color: var(--primary);
-        color: white;
-        border-color: var(--primary);
-    }
-</style>
-
 @section Scripts {
-    <script>
-        window.IBS_TOUR_STEPS = [
-            { selector: '#filterAll', title: 'Billing stages', text: 'Filter statements awaiting final approval, awaiting collection, or already collected.', interactive: false },
-            { selector: '#dateFilter', title: 'Filter by date', text: 'Choose a billing date to narrow the list.', interactive: false },
-            { selector: '#paginatedTable', title: 'Billing list', text: 'Open a billing number to review the statement. Available actions depend on its status, month close, and your access.', interactive: false }
-        ];
-        if (document.querySelector('.flex-stack .modern-btn-primary')) {
-            window.IBS_TOUR_STEPS.unshift({ selector: '.flex-stack .modern-btn-primary', title: 'Create billing', text: 'Create a statement for eligible approved Dispatch Tickets. The saved billing waits for final approval.', interactive: false });
-        }
-        if (document.querySelector('.financial-job-progress .job-progress')) {
-            window.IBS_TOUR_STEPS.unshift({ selector: '.financial-job-progress', title: 'Job progress', text: 'Review the linked COS stage and its next available action before posting or collecting.', interactive: false });
-        }
-    </script>
+
     <script>
         $(document).ready(function () {
-            const editUrl = '@Url.Action("Edit", "Billing")';
             const reviewUrl = '@Url.Action("Review", "Billing")';
-            const canEdit = @((ViewBag.CanEdit as bool? ?? false).ToString().ToLower());
+            const cosDetailsUrl = '@Url.Action("Details", "CustomerOrderSlip", new { area = "MSAP" })';
             const canDelete = @((ViewBag.CanDelete as bool? ?? false).ToString().ToLower());
+            const canViewOperations = @((ViewBag.CanViewOperations as bool? ?? false).ToString().ToLowerInvariant());
 
             // Get status from URL on load
             const urlParams = new URLSearchParams(window.location.search);
@@ -119,13 +100,25 @@
 
             let table = $('#paginatedTable').DataTable(ModernTable.config({
                 order: [[0, 'desc']],
-                columnDefs: [{ orderable: false, targets: [8] }],
+                placeholder: 'Search billing #, COS #, ticket #, customer, vessel, port...',
+                columnDefs: [{ orderable: false, targets: [9] }],
                 ajax: ModernTable.ajax("@Url.Action("GetBillingList", "Billing", new { area = "MSAP", customerOrderSlipId = ViewBag.CustomerOrderSlipId })"),
                 columns: [
                     { data: "date", defaultContent: "" },
                     {
                         data: "msapBillingNumber",
-                        render: (data, type, row) => `<a href="${reviewUrl}?id=${row.msapBillingId}" class="font-bold" style="text-decoration:none; color: var(--primary)">${data}</a>`
+                        render: (data, type, row) => `<a href="${reviewUrl}?id=${row.msapBillingId}" class="font-bold" style="text-decoration:none; color: var(--primary)">${ModernTable.render.text(data)}</a>`
+                    },
+                    {
+                        data: "cosNumber",
+                        defaultContent: "",
+                        render: (data, type, row) => {
+                            if (!data) return "";
+                            const text = ModernTable.render.text(data);
+                            return canViewOperations && row.customerOrderSlipId
+                                ? `<a href="${cosDetailsUrl}?id=${row.customerOrderSlipId}" style="text-decoration:none; color: var(--primary)">${text}</a>`
+                                : text;
+                        }
                     },
                     {
                         data: "amount",
@@ -139,17 +132,18 @@
                         render: (data, type, row) => {
                             const portName = row.terminal?.port?.portName ?? "";
                             const terminalName = row.terminal?.terminalName ?? "";
-                            return portName || terminalName ? `${portName} - ${terminalName}` : "";
+                            return portName || terminalName ? `${ModernTable.render.text(portName)} - ${ModernTable.render.text(terminalName)}` : "";
                         }
                     },
                     { data: "vessel.vesselName", defaultContent: "" },
                     {
                         data: "dispatchTicketNumbers",
+                        orderable: false,
                         render: (data, type, row) => {
                             if (!data) return "";
                             const parts = data.split(", ");
-                            if (parts.length <= 3) return data;
-                            return `<span title="${data.replace(/"/g, '&quot;')}">${parts.slice(0, 3).join(", ")} +${parts.length - 3} more</span>`;
+                            if (parts.length <= 3) return ModernTable.render.text(data);
+                            return `<span title="${ModernTable.render.text(data)}">${ModernTable.render.text(parts.slice(0, 3).join(", "))} +${parts.length - 3} more</span>`;
                         }
                     },
                     {
@@ -157,7 +151,8 @@
                         className: "text-center",
                         render: (data) => {
                             let statusClass = "ui-status";
-                            if (data === "@MsapConstants.BillingStatus.ForPosting") return ModernTable.render.badge("Awaiting final approval", "ui-status ui-attention");
+                            if (data === "@MsapConstants.BillingStatus.ForPosting") return ModernTable.render.badge("For review", "ui-status ui-attention");
+                            else if (data === "@MsapConstants.BillingStatus.Reviewed") return ModernTable.render.badge("For approval", "ui-status ui-attention");
                             else if (data === "@MsapConstants.BillingStatus.ForCollection") statusClass = "ui-status ui-attention";
                             else if (data === "@MsapConstants.BillingStatus.Collected") statusClass = "ui-status ui-complete";
                             return ModernTable.render.badge(data, statusClass);
@@ -168,11 +163,10 @@
                         orderable: false,
                         className: "text-center",
                         render: (data, type, row) => {
-                            if (row.status === "@MsapConstants.BillingStatus.ForPosting") {
+                            if (row.status === "@MsapConstants.BillingStatus.ForPosting" || row.status === "@MsapConstants.BillingStatus.Reviewed") {
                                 return ModernTable.render.dropdown([
                                     { label: 'Review billing', icon: 'visibility', url: `${reviewUrl}?id=${row.msapBillingId}` },
-                                    { label: 'Edit', icon: 'edit', url: `${editUrl}?id=${row.msapBillingId}`, condition: !row.isMonthClosed && !row.basicBillingId && !row.bafBilling && canEdit },
-                                    { label: 'Delete', icon: 'delete', isError: true, onclick: `confirmDelete(${row.msapBillingId})`, condition: !row.isMonthClosed && canDelete }
+                                    { label: 'Discard draft', icon: 'delete', isError: true, onclick: `confirmDiscard(${row.msapBillingId})`, condition: row.canDiscard && canDelete }
                                 ]);
                             } else {
                                 return ModernTable.render.dropdown([
@@ -183,9 +177,9 @@
                     }
                 ],
                 initComplete: function() {
+                    const activeStatus = statusFilter || this.api().column(8).search();
                     if (statusFilter) {
-                        this.api().column(7).search(statusFilter);
-                        updateFilterButtons(statusFilter);
+                        this.api().column(8).search(statusFilter);
                     }
                     if (billingNumber) {
                         this.api().search(billingNumber);
@@ -193,6 +187,7 @@
                     if (statusFilter || billingNumber) {
                         this.api().draw();
                     }
+                    updateFilterButtons(activeStatus);
                 }
             }));
 
@@ -206,10 +201,11 @@
                 const id = $(this).attr('id');
                 let status = '';
                 if (id === 'filterForPosting') status = "@MsapConstants.BillingStatus.ForPosting";
+                else if (id === 'filterReviewed') status = "@MsapConstants.BillingStatus.Reviewed";
                 else if (id === 'filterForCollection') status = "@MsapConstants.BillingStatus.ForCollection";
                 else if (id === 'filterCollected') status = "@MsapConstants.BillingStatus.Collected";
 
-                table.column(7).search(status).draw();
+                table.column(8).search(status).draw();
                 updateUrl(status);
                 updateFilterButtons(status);
             });
@@ -222,23 +218,24 @@
             }
 
             function updateFilterButtons(status) {
-                $('.modern-btn-secondary').removeClass('active');
+                $('.modern-btn-secondary[id^="filter"]').removeClass('active');
                 if (!status) $('#filterAll').addClass('active');
                 else if (status === "@MsapConstants.BillingStatus.ForPosting") $('#filterForPosting').addClass('active');
+                else if (status === "@MsapConstants.BillingStatus.Reviewed") $('#filterReviewed').addClass('active');
                 else if (status === "@MsapConstants.BillingStatus.ForCollection") $('#filterForCollection').addClass('active');
                 else if (status === "@MsapConstants.BillingStatus.Collected") $('#filterCollected').addClass('active');
             }
         });
 
-        function confirmDelete(id) {
+        function confirmDiscard(id) {
             ModernAlert.confirm({
-                title: 'Are you sure?',
-                text: "This will delete the draft billing and return all dispatch tickets to the queue.",
+                title: 'Discard this billing preparation?',
+                text: "This discards the unapproved draft and any paired Basic/BAF draft. Actual service tickets and charges are kept and become available for preparation again.",
                 icon: 'warning',
-                confirmText: 'Yes, delete it!'
+                confirmText: 'Discard draft'
             }).then((result) => {
                 if (result.isConfirmed) {
-                    ModernAlert.showLoading("Deleting billing...");
+                    ModernAlert.showLoading("Discarding draft billing...");
                     const form = document.getElementById('discardBilling');
                     form.elements.id.value = id;
                     form.submit();

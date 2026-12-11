@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using System.Reflection;
 using IBS.DataAccess.MSAP.Data;
 using IBS.Models.MSAP;
@@ -14,6 +15,7 @@ namespace Checks.MSAP
     {
         public static async Task RunAsync()
         {
+            Check(new OtherTugChargeViewModel().IncludesVat == true, "New provider bills must default to VAT-inclusive.");
             var model = new OtherTugChargeViewModel
             {
                 ProviderReference = "BILL-1", DocumentDate = DateOnly.FromDateTime(DateTimeHelper.GetCurrentPhilippineTime()), IncludesVat = true,
@@ -50,9 +52,56 @@ namespace Checks.MSAP
             var method = typeof(OtherTugChargeService).GetMethod("EligibleTickets", BindingFlags.NonPublic | BindingFlags.Instance)!;
             string sql = ((IQueryable<DispatchTicket>)method.Invoke(service, null)!).ToQueryString();
             Check(sql.Contains("RECID", StringComparison.Ordinal) && sql.Contains("MMSI", StringComparison.Ordinal), "Actual-ticket eligibility did not translate with company scope.");
+            var allocationMethod = typeof(OtherTugChargeService).GetMethod("AllocationTickets", BindingFlags.NonPublic | BindingFlags.Instance)!;
+            var allocationQuery = (IQueryable<DispatchTicket>)allocationMethod.Invoke(service, [10, (int?)7])!;
+            Check(allocationQuery.ToQueryString().Contains("customer_order_slip_id", StringComparison.Ordinal), "Allocation COS filter did not translate.");
+            var where = (MethodCallExpression)allocationQuery.Expression;
+            var predicate = (Expression<Func<DispatchTicket, bool>>)((UnaryExpression)where.Arguments[1]).Operand;
+            var allowed = predicate.Compile();
+            Check(allowed(new DispatchTicket { CustomerOrderSlipId = 10 }), "Current-COS ticket was excluded.");
+            Check(!allowed(new DispatchTicket { CustomerOrderSlipId = 11 }), "Unrelated COS ticket was offered for allocation.");
+            Check(allowed(new DispatchTicket { CustomerOrderSlipId = 11, OtherTugChargeLine = new OtherTugChargeLine { OtherTugChargeId = 7 } }),
+                "An existing cross-COS bill allocation would be lost while editing.");
+            Check(!allowed(new DispatchTicket { CustomerOrderSlipId = 11, OtherTugChargeLine = new OtherTugChargeLine { OtherTugChargeId = 8 } }),
+                "Another bill's unrelated allocation was offered.");
             var line = db.Model.FindEntityType(typeof(OtherTugChargeLine))!;
             Check(line.GetIndexes().Any(index => index.IsUnique && index.Properties.Single().Name == nameof(OtherTugChargeLine.DispatchTicketId)), "Ticket allocation uniqueness is missing.");
-            Console.WriteLine("PASS: provider allocation validation, pending/confirmed zero, document boundaries, company-scoped query translation and unique ticket allocation (no database).");
+            var vatableOwner = new TugboatOwner
+            {
+                TugboatOwnerNumber = "V01",
+                TugboatOwnerName = "Vatable Provider",
+                Address = "Address",
+                Tin = "000-000-000-00000",
+                VatType = "Vatable",
+                TaxType = "Withholding Tax",
+                WithholdingTaxPercent = 0.02m
+            };
+            var exemptOwner = new TugboatOwner
+            {
+                TugboatOwnerNumber = "E01",
+                TugboatOwnerName = "Exempt Provider",
+                Address = "Address",
+                Tin = "000-000-000-00000",
+                VatType = "Exempt",
+                TaxType = "Exempt"
+            };
+            var bill = new OtherTugCharge
+            {
+                IncludesVat = true,
+                Lines = [new OtherTugChargeLine { DispatchTicketId = 1, Amount = 1120m }]
+            };
+            Check(OtherTugChargeService.CalculateRecognition(vatableOwner, bill) == (1120m, 1000m, 120m),
+                "VAT-inclusive recognition split is wrong.");
+            bill.IncludesVat = false;
+            bill.Lines[0].Amount = 1000m;
+            Check(OtherTugChargeService.CalculateRecognition(vatableOwner, bill) == (1120m, 1000m, 120m),
+                "VAT-exclusive recognition split is wrong.");
+            Check(OtherTugChargeService.CalculateRecognition(exemptOwner, bill) == (1000m, 1000m, 0m),
+                "Non-vatable recognition split is wrong.");
+            var buildGlRef = typeof(OtherTugChargeService).GetMethod("BuildGlReference", BindingFlags.NonPublic | BindingFlags.Static)!;
+            Check((string)buildGlRef.Invoke(null, [1])! == "OTC-1", "GL reference did not use unique charge ID format.");
+            Check((string)buildGlRef.Invoke(null, [123456])! == "OTC-123456", "GL reference did not format charge ID deterministically.");
+            Console.WriteLine("PASS: VAT-inclusive default, COS-scoped allocation choices, existing allocation preservation, provider allocation validation, recognition VAT split, unique GL reference format, pending/confirmed zero, document boundaries, company-scoped query translation and unique ticket allocation (no database).");
         }
 
         private static void Check(bool condition, string message)

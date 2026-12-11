@@ -22,15 +22,13 @@ namespace IBS.DataAccess.MSAP.Repository.Msap
                 throw new ArgumentException("Date From must not be later than Date To.");
             }
 
-            var query = db.MsapDispatchTickets.Where(dt =>
+            var query = db.MsapDispatchTickets.AsNoTracking().Where(dt =>
                 dt.Status == MsapConstants.DispatchTicketStatus.ForBilling ||
                 dt.Status == MsapConstants.DispatchTicketStatus.Billed);
 
             if (filterByBillingDate)
             {
-                query = query.Where(dt =>
-                    (dt.BillingId != null && db.MsapBillings.Any(b => b.MsapBillingId == dt.BillingId && b.Date >= dateFrom && b.Date <= dateTo))
-                    || (dt.BillingId == null && dt.Date >= dateFrom && dt.Date <= dateTo && dt.CustomerId != 0));
+                query = FilterSalesReportTickets(query, dateFrom, dateTo);
             }
             else
             {
@@ -72,7 +70,7 @@ namespace IBS.DataAccess.MSAP.Repository.Msap
             var billingIds = tickets.Where(t => t.BillingId.HasValue).Select(t => t.BillingId!.Value).Distinct().ToList();
             if (billingIds.Count != 0)
             {
-                var billings = await db.MsapBillings
+                var billings = await db.MsapBillings.AsNoTracking()
                     .Where(b => billingIds.Contains(b.MsapBillingId))
                     .Include(b => b.Customer)
                     .Include(b => b.Principal)
@@ -80,7 +78,7 @@ namespace IBS.DataAccess.MSAP.Repository.Msap
 
                 var collectionIds = billings.Where(b => b.CollectionId.HasValue).Select(b => b.CollectionId!.Value).Distinct().ToList();
                 var collections = collectionIds.Count != 0
-                    ? await db.MsapCollections.Where(c => collectionIds.Contains(c.MsapCollectionId)).ToListAsync(cancellationToken)
+                    ? await db.MsapCollections.AsNoTracking().Where(c => collectionIds.Contains(c.MsapCollectionId) && c.VoidedDate == null && c.CanceledDate == null).ToListAsync(cancellationToken)
                     : [];
 
                 foreach (var ticket in tickets.Where(t => t.BillingId.HasValue))
@@ -94,6 +92,22 @@ namespace IBS.DataAccess.MSAP.Repository.Msap
             }
 
             return tickets;
+        }
+
+        private IQueryable<DispatchTicket> FilterSalesReportTickets(IQueryable<DispatchTicket> query, DateOnly dateFrom, DateOnly dateTo)
+        {
+            var from = dateFrom.ToDateTime(TimeOnly.MinValue);
+            var to = dateTo.ToDateTime(TimeOnly.MinValue);
+            return query.Where(dt =>
+                (dt.Tugboat.IsCompanyOwned
+                    && ((dt.BillingId != null && db.MsapBillings.Any(b => b.MsapBillingId == dt.BillingId && b.Date >= dateFrom && b.Date <= dateTo))
+                        || (dt.BillingId == null && dt.Date >= dateFrom && dt.Date <= dateTo && dt.CustomerId != 0)))
+                || (!dt.Tugboat.IsCompanyOwned && dt.CustomerId != 0
+                    && ((dt.Date >= dateFrom && dt.Date <= dateTo)
+                        || (dt.OtherTugChargeLine != null && dt.Date <= dateTo
+                            && dt.OtherTugChargeLine.Charge.ConfirmedAt.HasValue
+                            && dt.OtherTugChargeLine.Charge.ConfirmedAt.Value.Date >= from
+                            && dt.OtherTugChargeLine.Charge.ConfirmedAt.Value.Date <= to))));
         }
     }
 }

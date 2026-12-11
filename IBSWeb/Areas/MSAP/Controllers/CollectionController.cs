@@ -90,8 +90,33 @@ namespace IBSWeb.Areas.MSAP.Controllers
         [RequireAccess(ProcedureEnum.CreateCollection, "Access denied. You don't have permission to edit Collections.")]
         public async Task<IActionResult> Edit(int id, CancellationToken cancellationToken = default)
         {
-            var viewModel = await collectionService.PopulateEditViewModelAsync(id, cancellationToken);
+            var existing = await collectionService.GetCollectionByIdAsync(id, cancellationToken);
+            if (existing == null)
+            {
+                return NotFound();
+            }
 
+            if (existing.IsVoided)
+            {
+                TempData["error"] = "Voided collections cannot be edited.";
+                return RedirectToAction(nameof(Preview), new { id });
+            }
+
+            if (existing.DepositDate.HasValue || existing.ReturnedDate.HasValue || existing.ClearedDate.HasValue)
+            {
+                TempData["error"] = "Cannot edit a collection after recording a deposit or clearing. Revert the banking step first.";
+                return RedirectToAction(nameof(Preview), new { id });
+            }
+
+            var isFinalOrAdjusted = existing.PeriodStatus is MsapPeriodStatus.Final or MsapPeriodStatus.Adjusted;
+            var isMonthClosed = await unitOfWork.PostedPeriod.IsMonthClosedAsync(existing.Date.Year, existing.Date.Month, cancellationToken);
+            if (isMonthClosed && !isFinalOrAdjusted)
+            {
+                TempData["error"] = "Collections in a closed month cannot be edited.";
+                return RedirectToAction(nameof(Preview), new { id });
+            }
+
+            var viewModel = await collectionService.PopulateEditViewModelAsync(id, cancellationToken);
             if (viewModel == null)
             {
                 return NotFound();
@@ -124,6 +149,11 @@ namespace IBSWeb.Areas.MSAP.Controllers
             }
 
             TempData["error"] = result.Message;
+            if (viewModel.MsapCollectionId.HasValue)
+            {
+                var existing = await collectionService.GetCollectionByIdAsync(viewModel.MsapCollectionId.Value, cancellationToken);
+                viewModel.PeriodStatus = existing?.PeriodStatus;
+            }
             viewModel.Customers = await collectionService.GetCustomerSelectListAsync(viewModel.MsapCollectionId ?? 0, viewModel.CustomerId, cancellationToken);
             return View(viewModel);
         }
@@ -185,8 +215,14 @@ namespace IBSWeb.Areas.MSAP.Controllers
             catch (Exception ex)
             {
                 logger.LogError(ex, "Failed to get collections");
-                TempData["error"] = ExceptionHelper.GetErrorMessage(ex);
-                return RedirectToAction(nameof(Index));
+                return Json(new
+                {
+                    draw = parameters?.Draw ?? 0,
+                    recordsTotal = 0,
+                    recordsFiltered = 0,
+                    data = Array.Empty<object>(),
+                    error = "Failed to fetch collections."
+                });
             }
         }
 
@@ -201,18 +237,23 @@ namespace IBSWeb.Areas.MSAP.Controllers
             {
                 return NotFound();
             }
+            var closedMonths = (await unitOfWork.PostedPeriod.GetAllAsync(ct))
+                .Where(p => MsapConstants.EnforceClosedPeriods && p.IsClosed)
+                .Select(p => $"{p.Year:D4}-{p.Month:D2}")
+                .ToList();
             ViewBag.BankAccounts = await collectionService.GetBankAccountsAsync(ct);
             ViewBag.BankingAction = bankingAction;
+            ViewBag.ClosedMonths = closedMonths;
             return PartialView("_Banking", collection);
         }
 
         [HttpPost]
         [ValidateAntiForgeryToken]
         [RequireAccess(ProcedureEnum.AccessTreasury, "Access denied. You don't have permission to record banking updates.")]
-        public async Task<IActionResult> Banking(int id, CollectionBankingAction bankingAction, DateOnly date, int? bankId, CancellationToken ct)
+        public async Task<IActionResult> Banking(int id, CollectionBankingAction bankingAction, DateOnly date, int? bankId, string? reason, IFormFile? authorizationFile, CancellationToken ct)
         {
             var result = ModelState.IsValid
-                ? await collectionService.UpdateBankingAsync(id, bankingAction, date, bankId, User.Identity?.Name ?? "System", ct)
+                ? await collectionService.UpdateBankingAsync(id, bankingAction, date, bankId, User.Identity?.Name ?? "System", ct, reason, authorizationFile)
                 : ServiceResult.Failure("Enter a valid transaction date and bank account.");
             if (Request.Headers["X-Requested-With"] == "XMLHttpRequest")
             {
@@ -226,41 +267,27 @@ namespace IBSWeb.Areas.MSAP.Controllers
             return RedirectToAction(nameof(Preview), new { id });
         }
 
-        #region AJAX Endpoints
-
-        /// <summary>
-        /// Retrieves detailed information for a list of selected billings.
-        /// </summary>
         [HttpPost]
         [ValidateAntiForgeryToken]
-        [RequireAnyAccess(ProcedureEnum.CreateCollection)]
-        public async Task<IActionResult> GetSelectedBillings(List<string> billingIds, CancellationToken cancellationToken = default)
+        [RequireAccess(ProcedureEnum.RevertCollectionBanking, "Access denied. You don't have permission to revert collection banking steps.")]
+        public async Task<IActionResult> RevertBankingStep(int id, string reason, IFormFile? authorizationFile, CancellationToken ct)
         {
-            var result = await collectionService.GetSelectedBillingsAsync(billingIds, cancellationToken);
-            return Json(new { success = result.IsSuccess, data = result.Data, message = result.Message });
+            var result = await collectionService.RevertCollectionBankingStepAsync(id, reason, User.Identity?.Name ?? "System", ct, authorizationFile);
+            TempData[result.IsSuccess ? "success" : "error"] = result.Message;
+            return RedirectToAction(nameof(Preview), new { id });
         }
 
-        /// <summary>
-        /// Checks if a customer is vatable based on their ID.
-        /// </summary>
-        [HttpGet]
-        [RequireAnyAccess(ProcedureEnum.CreateCollection)]
-        public async Task<IActionResult> IsCustomerVatable(int customerId, CancellationToken cancellationToken = default)
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        [RequireAnyAccess("Access denied. You don't have permission to void collections.", ProcedureEnum.RevertCollectionBanking, ProcedureEnum.ReverseBilling)]
+        public async Task<IActionResult> Void(int id, string reason, IFormFile? authorizationFile, CancellationToken ct)
         {
-            var isVatable = await collectionService.IsCustomerVatableAsync(customerId, cancellationToken);
-            return Json(isVatable);
+            var result = await collectionService.VoidCollectionAsync(id, reason, User.Identity?.Name ?? "System", ct, authorizationFile);
+            TempData[result.IsSuccess ? "success" : "error"] = result.Message;
+            return RedirectToAction(nameof(Preview), new { id });
         }
 
-        /// <summary>
-        /// Retrieves detailed information for a specific bank account.
-        /// </summary>
-        [HttpGet]
-        [RequireAnyAccess(ProcedureEnum.CreateCollection, ProcedureEnum.AccessTreasury)]
-        public async Task<IActionResult> GetBankAccountDetails(int bankId, CancellationToken cancellationToken = default)
-        {
-            var result = await collectionService.GetBankAccountDetailsAsync(bankId, cancellationToken);
-            return Json(result.IsSuccess ? new { success = true, bank = result.Data } : new { success = false, message = result.Message });
-        }
+        #region AJAX Endpoints
 
         /// <summary>
         /// Retrieves uncollected billings (and optionally currently associated ones) for a specific customer in a detailed format for DataTables.

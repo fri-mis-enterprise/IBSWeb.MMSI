@@ -1,4 +1,3 @@
-using System.Linq.Expressions;
 using IBS.DataAccess.Data;
 using IBS.DataAccess.MSAP.Data;
 using IBS.DataAccess.MSAP.Repository.IRepository;
@@ -6,11 +5,11 @@ using IBS.DataAccess.MSAP.Repository.MasterFile;
 using IBS.DataAccess.MSAP.Repository.MasterFile.IRepository;
 using IBS.DataAccess.MSAP.Repository.Msap;
 using IBS.DataAccess.MSAP.Repository.Msap.IRepository;
+using IBS.Models.MSAP;
 using IBS.Models.MSAP.MasterFile;
 using IBS.Utility.MSAP.Constants;
 using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.EntityFrameworkCore;
-using ITermsRepository = IBS.DataAccess.Repository.Filpride.IRepository.ITermsRepository;
 
 namespace IBS.DataAccess.MSAP.Repository
 {
@@ -18,6 +17,7 @@ namespace IBS.DataAccess.MSAP.Repository
     {
         private readonly MsapDbContext _db;
 
+        public IRepository<AppSetting> AppSetting { get; }
         public ICompanyRepository Company { get; }
 
         public async Task ExecuteInTransactionAsync(Func<Task> action, CancellationToken cancellationToken = default)
@@ -49,10 +49,8 @@ namespace IBS.DataAccess.MSAP.Repository
 
         #region--Master Files
 
-        public ISupplierRepository Supplier { get; }
         public ICustomerRepository Customer { get; }
         public IAuditTrailRepository AuditTrail { get; }
-        public IEmployeeRepository Employee { get; }
         public ITermsRepository Terms { get; }
 
         #endregion
@@ -75,6 +73,7 @@ namespace IBS.DataAccess.MSAP.Repository
         public IBafTableRepository BafTable { get; }
         public IPortRepository Port { get; }
         public IPrincipalRepository Principal { get; }
+        public IRepository<MsapRepresentative> Representative { get; }
         public IServiceRepository Service { get; }
         public ITerminalRepository Terminal { get; }
         public ITugboatRepository Tugboat { get; }
@@ -90,21 +89,23 @@ namespace IBS.DataAccess.MSAP.Repository
 
         public IPostedPeriodRepository PostedPeriod { get; }
 
+        public IMsapAdjustmentLogRepository MsapAdjustmentLog { get; }
+
         #endregion
 
-        public UnitOfWork(MsapDbContext db, ApplicationDbContext sharedDb)
+        public UnitOfWork(MsapDbContext db, ApplicationDbContext sharedDb, IAccountingContextFactory? accountingContextFactory = null)
         {
             _db = db;
+            var contextFactory = accountingContextFactory ?? AccountingContextFactory.Default;
 
+            AppSetting = new Repository<AppSetting>(_db);
             Company = new CompanyRepository(_db);
 
             #region--Master Files
 
             Customer = new CustomerRepository(_db);
-            Supplier = new SupplierRepository(_db);
             AuditTrail = new AuditTrailRepository(_db);
-            Employee = new EmployeeRepository(_db);
-            Terms = new IBS.DataAccess.Repository.Filpride.TermsRepository(sharedDb);
+            Terms = new TermsRepository(_db);
 
             #endregion
 
@@ -116,7 +117,7 @@ namespace IBS.DataAccess.MSAP.Repository
 
             #region --MSAP
 
-            Billing = new BillingRepository(_db);
+            Billing = new BillingRepository(_db, contextFactory);
             Collection = new CollectionRepository(_db);
             DispatchTicket = new DispatchTicketRepository(_db);
             CustomerOrderSlip = new CustomerOrderSlipRepository(_db);
@@ -124,6 +125,7 @@ namespace IBS.DataAccess.MSAP.Repository
             Msap = new MsapRepository(_db);
             Port = new PortRepository(_db);
             Principal = new PrincipalRepository(_db);
+            Representative = new Repository<MsapRepresentative>(_db);
             Service = new ServiceRepository(_db);
             TariffTable = new TariffTableRepository(_db);
             BafTable = new BafTableRepository(_db);
@@ -140,6 +142,7 @@ namespace IBS.DataAccess.MSAP.Repository
             #region -- Posting Period --
 
             PostedPeriod = new PostedPeriodRepository(_db);
+            MsapAdjustmentLog = new MsapAdjustmentLogRepository(_db);
 
             #endregion
         }
@@ -152,12 +155,6 @@ namespace IBS.DataAccess.MSAP.Repository
         public void Dispose() => _db.Dispose();
 
         #region--Master Files
-
-        // Make the function generic - always returns true (no company filtering)
-        Expression<Func<T, bool>> GetCompanyFilter<T>(string companyName) where T : class
-        {
-            return x => true;
-        }
 
         public async Task<List<SelectListItem>> GetCustomerListAsyncById(CancellationToken cancellationToken = default)
         {
@@ -173,62 +170,6 @@ namespace IBS.DataAccess.MSAP.Repository
                 .ToListAsync(cancellationToken);
         }
 
-        public async Task<List<SelectListItem>> GetSupplierListAsyncById(string company, CancellationToken cancellationToken = default)
-        {
-            return await _db.Suppliers
-                .OrderBy(s => s.SupplierCode)
-                .Where(s => s.IsActive)
-                .Where(GetCompanyFilter<Supplier>(company))
-                .Select(s => new SelectListItem
-                {
-                    Value = s.SupplierId.ToString(),
-                    Text = s.SupplierCode + " " + s.SupplierName
-                })
-                .ToListAsync(cancellationToken);
-        }
-
-        public async Task<List<SelectListItem>> GetTradeSupplierListAsyncById(string company, CancellationToken cancellationToken = default)
-        {
-            return await _db.Suppliers
-                .OrderBy(s => s.SupplierCode)
-                .Where(s => s.IsActive && s.Category == "Trade")
-                .Where(GetCompanyFilter<Supplier>(company))
-                .Select(s => new SelectListItem
-                {
-                    Value = s.SupplierId.ToString(),
-                    Text = s.SupplierCode + " " + s.SupplierName
-                })
-                .ToListAsync(cancellationToken);
-        }
-
-        public async Task<List<SelectListItem>> GetNonTradeSupplierListAsyncById(string company, CancellationToken cancellationToken = default)
-        {
-            return await _db.Suppliers
-                .OrderBy(s => s.SupplierCode)
-                .Where(s => s.IsActive && s.Category == "Non-Trade")
-                .Where(GetCompanyFilter<Supplier>(company))
-                .Select(s => new SelectListItem
-                {
-                    Value = s.SupplierId.ToString(),
-                    Text = s.SupplierCode + " " + s.SupplierName
-                })
-                .ToListAsync(cancellationToken);
-        }
-
-        public async Task<List<SelectListItem>> GetHaulerListAsyncById(string company, CancellationToken cancellationToken = default)
-        {
-            return await _db.Suppliers
-                .OrderBy(s => s.SupplierCode)
-                .Where(s => s.IsActive && s.Company == company && s.Category == "Hauler")
-                .Where(GetCompanyFilter<Supplier>(company))
-                .Select(s => new SelectListItem
-                {
-                    Value = s.SupplierId.ToString(),
-                    Text = s.SupplierCode + " " + s.SupplierName
-                })
-                .ToListAsync(cancellationToken);
-        }
-
         public async Task<List<SelectListItem>> GetBankAccountListById(CancellationToken cancellationToken = default)
         {
             return await _db.BankAccounts
@@ -240,32 +181,7 @@ namespace IBS.DataAccess.MSAP.Repository
                 .ToListAsync(cancellationToken);
         }
 
-        public async Task<List<SelectListItem>> GetEmployeeListById(CancellationToken cancellationToken = default)
-        {
-            return await _db.Employees
-                .Where(e => e.IsActive)
-                .Select(e => new SelectListItem
-                {
-                    Value = e.EmployeeId.ToString(),
-                    Text = $"{e.EmployeeNumber} - {e.FirstName} {e.LastName}"
-                })
-                .ToListAsync(cancellationToken);
-        }
-
         #endregion
-
-        public async Task<List<SelectListItem>> GetCashierListAsyncByUsernameAsync(CancellationToken cancellationToken = default)
-        {
-            return await _db.ApplicationUsers
-                .OrderBy(p => p.Id)
-                .Where(p => p.Department == MsapConstants.Department_StationCashier)
-                .Select(p => new SelectListItem
-                {
-                    Value = p.UserName!.ToString(),
-                    Text = p.UserName.ToString()
-                })
-                .ToListAsync(cancellationToken);
-        }
 
         public async Task<List<SelectListItem>> GetCompanyListAsyncByName(CancellationToken cancellationToken = default)
         {

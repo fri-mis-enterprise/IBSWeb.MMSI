@@ -17,19 +17,20 @@ namespace IBS.Services.MSAP
         ILogger<UserAccessService> logger)
         : IUserAccessService
     {
+        private readonly Dictionary<string, UserAccess?> _userAccessCache = [];
+
         public async Task<bool> CheckAccess(string id, ProcedureEnum procedure, CancellationToken cancellationToken = default)
         {
-            if (!Enum.IsDefined(procedure) || procedure is ProcedureEnum.SetTariff or ProcedureEnum.ApproveTariff
+            if (!Enum.IsDefined(procedure) || procedure is ProcedureEnum.EditBilling or ProcedureEnum.SetTariff or ProcedureEnum.ApproveTariff
                 or ProcedureEnum.DeleteDispatchTicket or ProcedureEnum.DeleteCustomerOrderSlip
-                or ProcedureEnum.CloseCustomerOrderSlip or ProcedureEnum.ReverseBilling
-                or ProcedureEnum.CreateDisbursement or ProcedureEnum.ManagePostedPeriod or ProcedureEnum.ViewInventoryReport
-                or ProcedureEnum.ManageMsapImport)
+                or ProcedureEnum.CloseCustomerOrderSlip
+                or ProcedureEnum.CreateDisbursement or ProcedureEnum.ViewInventoryReport)
             {
                 return false;
             }
 
             string? role = await roleService.GetUserRoleAsync(id);
-            if (role is MsapRoles.Admin or MsapRoles.SuperAdmin)
+            if (role == MsapRoles.Admin)
             {
                 return true;
             }
@@ -39,34 +40,43 @@ namespace IBS.Services.MSAP
                 return false;
             }
 
-            var userAccess = await unitOfWork.UserAccess
-                .GetAsync(a => a.UserId == id, cancellationToken);
+            if (!_userAccessCache.TryGetValue(id, out var userAccess))
+            {
+                userAccess = await unitOfWork.UserAccess
+                    .GetAsync(a => a.UserId == id, cancellationToken);
+                _userAccessCache[id] = userAccess;
+            }
 
             if (userAccess == null)
             {
                 return false;
             }
 
-            bool canViewBillings = userAccess.CanCreateBilling || userAccess.CanEditBilling || userAccess.CanDeleteBilling
-                || userAccess.CanApproveFinalBilling || userAccess.CanCreateCollection || userAccess.CanAccessTreasury
+            bool canViewBillings = userAccess.CanCreateBilling || userAccess.CanDeleteBilling
+                || userAccess.CanReviewBilling || userAccess.CanApproveFinalBilling || userAccess.CanCreateCollection || userAccess.CanAccessTreasury
                 || userAccess.CanViewMaritimeReport;
-            bool canViewCollections = userAccess.CanCreateCollection || userAccess.CanAccessTreasury || userAccess.CanViewMaritimeReport;
+            bool canViewCollections = userAccess.CanCreateCollection || userAccess.CanAccessTreasury || userAccess.CanRevertCollectionBanking || userAccess.CanViewMaritimeReport;
             bool canViewOperations = userAccess.CanCreateCustomerOrderSlip || userAccess.CanEditCustomerOrderSlip
                 || userAccess.CanApproveSchedule || userAccess.CanCreateDispatchTicket || userAccess.CanEditDispatchTicket
                 || userAccess.CanManageOtherTugCharges || userAccess.CanConfirmOtherTugCharges || canViewBillings || canViewCollections;
+            bool canManageMasterFile = userAccess.CanManageCustomerMasterFile || userAccess.CanManageServiceMasterFile
+                || userAccess.CanManagePortMasterFile || userAccess.CanManageTerminalMasterFile || userAccess.CanManageVesselMasterFile
+                || userAccess.CanManageTugboatMasterFile || userAccess.CanManageTugboatOwnerMasterFile || userAccess.CanManageTugMasterMasterFile
+                || userAccess.CanManagePrincipalMasterFile || userAccess.CanManageBankAccountMasterFile;
 
             return procedure switch
             {
                 ProcedureEnum.AccessMsap => canViewOperations || userAccess.CanViewRates || userAccess.CanManageRates
-                    || userAccess.CanApproveRateUpload || userAccess.CanManageMaritimeMasterFile,
+                    || userAccess.CanApproveRateUpload || canManageMasterFile || userAccess.CanManageMsapImport,
                 ProcedureEnum.ViewOperations => canViewOperations,
                 ProcedureEnum.ViewBillings => canViewBillings,
                 ProcedureEnum.ViewCollections => canViewCollections,
                 ProcedureEnum.CreateDispatchTicket => userAccess.CanCreateDispatchTicket,
                 ProcedureEnum.EditDispatchTicket => userAccess.CanEditDispatchTicket,
                 ProcedureEnum.CreateBilling => userAccess.CanCreateBilling,
-                ProcedureEnum.EditBilling => userAccess.CanEditBilling,
                 ProcedureEnum.DeleteBilling => userAccess.CanDeleteBilling,
+                ProcedureEnum.ReverseBilling => userAccess.CanReverseBilling,
+                ProcedureEnum.ManagePostedPeriod => false,
                 ProcedureEnum.CreateCollection => userAccess.CanCreateCollection,
                 ProcedureEnum.CreateCustomerOrderSlip => userAccess.CanCreateCustomerOrderSlip,
                 ProcedureEnum.EditCustomerOrderSlip => userAccess.CanEditCustomerOrderSlip,
@@ -76,9 +86,21 @@ namespace IBS.Services.MSAP
                 ProcedureEnum.ManageOtherTugCharges => userAccess.CanManageOtherTugCharges,
                 ProcedureEnum.ConfirmOtherTugCharges => userAccess.CanConfirmOtherTugCharges,
                 ProcedureEnum.ApproveRateUpload => userAccess.CanApproveRateUpload,
+                ProcedureEnum.ReviewBilling => userAccess.CanReviewBilling,
                 ProcedureEnum.ApproveFinalBilling => userAccess.CanApproveFinalBilling,
                 ProcedureEnum.AccessTreasury => userAccess.CanAccessTreasury,
-                ProcedureEnum.ManageMaritimeMasterFile => userAccess.CanManageMaritimeMasterFile,
+                ProcedureEnum.RevertCollectionBanking => userAccess.CanRevertCollectionBanking,
+                ProcedureEnum.ManageCustomerMasterFile => userAccess.CanManageCustomerMasterFile,
+                ProcedureEnum.ManageServiceMasterFile => userAccess.CanManageServiceMasterFile,
+                ProcedureEnum.ManagePortMasterFile => userAccess.CanManagePortMasterFile,
+                ProcedureEnum.ManageTerminalMasterFile => userAccess.CanManageTerminalMasterFile,
+                ProcedureEnum.ManageVesselMasterFile => userAccess.CanManageVesselMasterFile,
+                ProcedureEnum.ManageTugboatMasterFile => userAccess.CanManageTugboatMasterFile,
+                ProcedureEnum.ManageTugboatOwnerMasterFile => userAccess.CanManageTugboatOwnerMasterFile,
+                ProcedureEnum.ManageTugMasterMasterFile => userAccess.CanManageTugMasterMasterFile,
+                ProcedureEnum.ManagePrincipalMasterFile => userAccess.CanManagePrincipalMasterFile,
+                ProcedureEnum.ManageBankAccountMasterFile => userAccess.CanManageBankAccountMasterFile,
+                ProcedureEnum.ManageMsapImport => userAccess.CanManageMsapImport,
                 ProcedureEnum.ViewMaritimeReport => userAccess.CanViewMaritimeReport,
                 _ => false
             };
@@ -140,12 +162,13 @@ namespace IBS.Services.MSAP
                     await unitOfWork.UserAccess.AddAsync(model, cancellationToken);
                     await unitOfWork.SaveAsync(cancellationToken);
 
-                    AuditTrail auditTrail = await CreateAuditAsync(username, $"Created User Access for {model.DisplayName}. Schedule: prepare={model.CanCreateCustomerOrderSlip}, edit={model.CanEditCustomerOrderSlip}, approve={model.CanApproveSchedule}. Tickets: record={model.CanCreateDispatchTicket}, edit/recalculate={model.CanEditDispatchTicket}. Billing: prepare={model.CanCreateBilling}, edit={model.CanEditBilling}, discard draft={model.CanDeleteBilling}, approve={model.CanApproveFinalBilling}. Collections: prepare={model.CanCreateCollection}, banking={model.CanAccessTreasury}. Rates: view={model.CanViewRates}, prepare={model.CanManageRates}, approve={model.CanApproveRateUpload}. Other Tug Charges: prepare={model.CanManageOtherTugCharges}, confirm={model.CanConfirmOtherTugCharges}. References={model.CanManageMaritimeMasterFile}, import={model.CanManageMsapImport}, reports={model.CanViewMaritimeReport}.", model.Id, model.UserId);
+                    AuditTrail auditTrail = await CreateAuditAsync(username, $"Created User Access for {model.DisplayName}. Schedule: prepare={model.CanCreateCustomerOrderSlip}, edit={model.CanEditCustomerOrderSlip}, approve={model.CanApproveSchedule}. Tickets: record={model.CanCreateDispatchTicket}, edit/recalculate={model.CanEditDispatchTicket}. Billing: prepare={model.CanCreateBilling}, discard draft={model.CanDeleteBilling}, reopen={model.CanReverseBilling}, review={model.CanReviewBilling}, approve={model.CanApproveFinalBilling}. Collections: prepare={model.CanCreateCollection}, banking={model.CanAccessTreasury}, revert banking={model.CanRevertCollectionBanking}. Rates: view={model.CanViewRates}, prepare={model.CanManageRates}, approve={model.CanApproveRateUpload}. Other Tug Charges: prepare={model.CanManageOtherTugCharges}, confirm={model.CanConfirmOtherTugCharges}. Master files: customer={model.CanManageCustomerMasterFile}, service={model.CanManageServiceMasterFile}, port={model.CanManagePortMasterFile}, terminal={model.CanManageTerminalMasterFile}, vessel={model.CanManageVesselMasterFile}, tugboat={model.CanManageTugboatMasterFile}, tugboat owner={model.CanManageTugboatOwnerMasterFile}, tug master={model.CanManageTugMasterMasterFile}, principal={model.CanManagePrincipalMasterFile}, bank account={model.CanManageBankAccountMasterFile}. Import={model.CanManageMsapImport}, reports={model.CanViewMaritimeReport}.", model.Id, model.UserId);
                     await unitOfWork.AuditTrail.AddAsync(auditTrail, cancellationToken);
 
                     await unitOfWork.SaveAsync(cancellationToken);
                 }, cancellationToken);
 
+                _userAccessCache.Remove(model.UserId);
                 return ServiceResult.Success("User access created successfully.");
             }
             catch (Exception ex)
@@ -195,31 +218,37 @@ namespace IBS.Services.MSAP
                 }
                 if (existing.CanCreateDispatchTicket != model.CanCreateDispatchTicket) changes.Add($"Create DT: {existing.CanCreateDispatchTicket} → {model.CanCreateDispatchTicket}");
                 if (existing.CanEditDispatchTicket != model.CanEditDispatchTicket) changes.Add($"Edit DT: {existing.CanEditDispatchTicket} → {model.CanEditDispatchTicket}");
-                if (existing.CanDeleteDispatchTicket != model.CanDeleteDispatchTicket) changes.Add($"Delete DT: {existing.CanDeleteDispatchTicket} → {model.CanDeleteDispatchTicket}");
-                if (existing.CanSetTariff != model.CanSetTariff) changes.Add($"Set Tariff: {existing.CanSetTariff} → {model.CanSetTariff}");
-                if (existing.CanApproveTariff != model.CanApproveTariff) changes.Add($"Approve Tariff: {existing.CanApproveTariff} → {model.CanApproveTariff}");
                 if (existing.CanCreateBilling != model.CanCreateBilling) changes.Add($"Create Billing: {existing.CanCreateBilling} → {model.CanCreateBilling}");
-                if (existing.CanEditBilling != model.CanEditBilling) changes.Add($"Edit Billing: {existing.CanEditBilling} → {model.CanEditBilling}");
-                if (existing.CanDeleteBilling != model.CanDeleteBilling) changes.Add($"Delete Billing: {existing.CanDeleteBilling} → {model.CanDeleteBilling}");
-                if (existing.CanReverseBilling != model.CanReverseBilling) changes.Add($"Reverse Billing: {existing.CanReverseBilling} → {model.CanReverseBilling}");
+                if (existing.CanDeleteBilling != model.CanDeleteBilling) changes.Add($"Discard draft billing: {existing.CanDeleteBilling} → {model.CanDeleteBilling}");
+                if (existing.CanReverseBilling != model.CanReverseBilling) changes.Add($"Reopen approved billing: {existing.CanReverseBilling} → {model.CanReverseBilling}");
                 if (existing.CanCreateCollection != model.CanCreateCollection) changes.Add($"Create Collection: {existing.CanCreateCollection} → {model.CanCreateCollection}");
                 if (existing.CanCreateCustomerOrderSlip != model.CanCreateCustomerOrderSlip) changes.Add($"Create schedule: {existing.CanCreateCustomerOrderSlip} → {model.CanCreateCustomerOrderSlip}");
                 if (existing.CanEditCustomerOrderSlip != model.CanEditCustomerOrderSlip) changes.Add($"Edit booking: {existing.CanEditCustomerOrderSlip} → {model.CanEditCustomerOrderSlip}");
-                if (existing.CanDeleteCustomerOrderSlip != model.CanDeleteCustomerOrderSlip) changes.Add($"Retired delete COS: {existing.CanDeleteCustomerOrderSlip} → {model.CanDeleteCustomerOrderSlip}");
-                if (existing.CanCloseCustomerOrderSlip != model.CanCloseCustomerOrderSlip) changes.Add($"Retired close COS: {existing.CanCloseCustomerOrderSlip} → {model.CanCloseCustomerOrderSlip}");
                 if (existing.CanApproveSchedule != model.CanApproveSchedule)
                 {
                     changes.Add($"Approve Schedule: {existing.CanApproveSchedule} → {model.CanApproveSchedule}");
+                }
+                if (existing.CanReviewBilling != model.CanReviewBilling)
+                {
+                    changes.Add($"Review Billing: {existing.CanReviewBilling} → {model.CanReviewBilling}");
                 }
                 if (existing.CanApproveFinalBilling != model.CanApproveFinalBilling)
                 {
                     changes.Add($"Approve Final Billing: {existing.CanApproveFinalBilling} → {model.CanApproveFinalBilling}");
                 }
                 if (existing.CanAccessTreasury != model.CanAccessTreasury) changes.Add($"Collection banking: {existing.CanAccessTreasury} → {model.CanAccessTreasury}");
-                if (existing.CanCreateDisbursement != model.CanCreateDisbursement) changes.Add($"Create Disbursement: {existing.CanCreateDisbursement} → {model.CanCreateDisbursement}");
+                if (existing.CanRevertCollectionBanking != model.CanRevertCollectionBanking) changes.Add($"Revert collection banking: {existing.CanRevertCollectionBanking} → {model.CanRevertCollectionBanking}");
                 if (existing.CanManageMsapImport != model.CanManageMsapImport) changes.Add($"Manage Import: {existing.CanManageMsapImport} → {model.CanManageMsapImport}");
-                if (existing.CanManageMaritimeMasterFile != model.CanManageMaritimeMasterFile) changes.Add($"Manage Maritime MF: {existing.CanManageMaritimeMasterFile} → {model.CanManageMaritimeMasterFile}");
-                if (existing.CanViewInventoryReport != model.CanViewInventoryReport) changes.Add($"View Inventory: {existing.CanViewInventoryReport} → {model.CanViewInventoryReport}");
+                if (existing.CanManageCustomerMasterFile != model.CanManageCustomerMasterFile) changes.Add($"Customer MF: {existing.CanManageCustomerMasterFile} → {model.CanManageCustomerMasterFile}");
+                if (existing.CanManageServiceMasterFile != model.CanManageServiceMasterFile) changes.Add($"Service MF: {existing.CanManageServiceMasterFile} → {model.CanManageServiceMasterFile}");
+                if (existing.CanManagePortMasterFile != model.CanManagePortMasterFile) changes.Add($"Port MF: {existing.CanManagePortMasterFile} → {model.CanManagePortMasterFile}");
+                if (existing.CanManageTerminalMasterFile != model.CanManageTerminalMasterFile) changes.Add($"Terminal MF: {existing.CanManageTerminalMasterFile} → {model.CanManageTerminalMasterFile}");
+                if (existing.CanManageVesselMasterFile != model.CanManageVesselMasterFile) changes.Add($"Vessel MF: {existing.CanManageVesselMasterFile} → {model.CanManageVesselMasterFile}");
+                if (existing.CanManageTugboatMasterFile != model.CanManageTugboatMasterFile) changes.Add($"Tugboat MF: {existing.CanManageTugboatMasterFile} → {model.CanManageTugboatMasterFile}");
+                if (existing.CanManageTugboatOwnerMasterFile != model.CanManageTugboatOwnerMasterFile) changes.Add($"Tugboat Owner MF: {existing.CanManageTugboatOwnerMasterFile} → {model.CanManageTugboatOwnerMasterFile}");
+                if (existing.CanManageTugMasterMasterFile != model.CanManageTugMasterMasterFile) changes.Add($"Tug Master MF: {existing.CanManageTugMasterMasterFile} → {model.CanManageTugMasterMasterFile}");
+                if (existing.CanManagePrincipalMasterFile != model.CanManagePrincipalMasterFile) changes.Add($"Principal MF: {existing.CanManagePrincipalMasterFile} → {model.CanManagePrincipalMasterFile}");
+                if (existing.CanManageBankAccountMasterFile != model.CanManageBankAccountMasterFile) changes.Add($"Bank Account MF: {existing.CanManageBankAccountMasterFile} → {model.CanManageBankAccountMasterFile}");
                 if (existing.CanViewMaritimeReport != model.CanViewMaritimeReport) changes.Add($"View Maritime: {existing.CanViewMaritimeReport} → {model.CanViewMaritimeReport}");
 
                 await unitOfWork.ExecuteInTransactionAsync(async () =>
@@ -230,37 +259,42 @@ namespace IBS.Services.MSAP
                         await unitOfWork.AuditTrail.AddAsync(auditTrail, cancellationToken);
                     }
 
+                    ClearRetiredPermissions(existing);
                     existing.CanCreateDispatchTicket = model.CanCreateDispatchTicket;
                     existing.CanEditDispatchTicket = model.CanEditDispatchTicket;
-                    existing.CanDeleteDispatchTicket = model.CanDeleteDispatchTicket;
-                    existing.CanSetTariff = model.CanSetTariff;
-                    existing.CanApproveTariff = model.CanApproveTariff;
                     existing.CanCreateBilling = model.CanCreateBilling;
-                    existing.CanEditBilling = model.CanEditBilling;
                     existing.CanDeleteBilling = model.CanDeleteBilling;
                     existing.CanReverseBilling = model.CanReverseBilling;
                     existing.CanCreateCollection = model.CanCreateCollection;
                     existing.CanCreateCustomerOrderSlip = model.CanCreateCustomerOrderSlip;
                     existing.CanEditCustomerOrderSlip = model.CanEditCustomerOrderSlip;
-                    existing.CanDeleteCustomerOrderSlip = model.CanDeleteCustomerOrderSlip;
-                    existing.CanCloseCustomerOrderSlip = model.CanCloseCustomerOrderSlip;
                     existing.CanApproveSchedule = model.CanApproveSchedule;
                     existing.CanViewRates = model.CanViewRates;
                     existing.CanManageRates = model.CanManageRates;
                     existing.CanManageOtherTugCharges = model.CanManageOtherTugCharges;
                     existing.CanConfirmOtherTugCharges = model.CanConfirmOtherTugCharges;
                     existing.CanApproveRateUpload = model.CanApproveRateUpload;
+                    existing.CanReviewBilling = model.CanReviewBilling;
                     existing.CanApproveFinalBilling = model.CanApproveFinalBilling;
                     existing.CanAccessTreasury = model.CanAccessTreasury;
-                    existing.CanCreateDisbursement = model.CanCreateDisbursement;
+                    existing.CanRevertCollectionBanking = model.CanRevertCollectionBanking;
                     existing.CanManageMsapImport = model.CanManageMsapImport;
-                    existing.CanManageMaritimeMasterFile = model.CanManageMaritimeMasterFile;
-                    existing.CanViewInventoryReport = model.CanViewInventoryReport;
+                    existing.CanManageCustomerMasterFile = model.CanManageCustomerMasterFile;
+                    existing.CanManageServiceMasterFile = model.CanManageServiceMasterFile;
+                    existing.CanManagePortMasterFile = model.CanManagePortMasterFile;
+                    existing.CanManageTerminalMasterFile = model.CanManageTerminalMasterFile;
+                    existing.CanManageVesselMasterFile = model.CanManageVesselMasterFile;
+                    existing.CanManageTugboatMasterFile = model.CanManageTugboatMasterFile;
+                    existing.CanManageTugboatOwnerMasterFile = model.CanManageTugboatOwnerMasterFile;
+                    existing.CanManageTugMasterMasterFile = model.CanManageTugMasterMasterFile;
+                    existing.CanManagePrincipalMasterFile = model.CanManagePrincipalMasterFile;
+                    existing.CanManageBankAccountMasterFile = model.CanManageBankAccountMasterFile;
                     existing.CanViewMaritimeReport = model.CanViewMaritimeReport;
 
                     await unitOfWork.SaveAsync(cancellationToken);
                 }, cancellationToken);
 
+                _userAccessCache.Remove(existing.UserId);
                 return ServiceResult.Success("User access edited successfully.");
             }
             catch (Exception ex)
@@ -272,15 +306,14 @@ namespace IBS.Services.MSAP
 
         private static void ClearRetiredPermissions(UserAccess model)
         {
+            model.CanEditBilling = false;
             model.CanSetTariff = false;
             model.CanApproveTariff = false;
             model.CanDeleteDispatchTicket = false;
             model.CanDeleteCustomerOrderSlip = false;
             model.CanCloseCustomerOrderSlip = false;
-            model.CanReverseBilling = false;
             model.CanCreateDisbursement = false;
             model.CanViewInventoryReport = false;
-            model.CanManageMsapImport = false;
         }
 
         private async Task<AuditTrail> CreateAuditAsync(string username, string activity, int recordId, string targetUserId)

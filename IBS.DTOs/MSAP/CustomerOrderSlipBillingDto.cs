@@ -26,6 +26,9 @@ namespace IBS.DTOs.MSAP
         public DateOnly? ServiceEnd { get; set; }
         public decimal? CosDiscountPercent { get; set; }
         public bool SkipCosDiscount { get; set; }
+        public bool? SbmaEnabled { get; set; }
+        public bool IsIoc { get; set; }
+        public bool HasSchedule { get; set; }
 
         public bool IsVatable { get; set; }
 
@@ -47,13 +50,17 @@ namespace IBS.DTOs.MSAP
         public bool IsCompanyOwned { get; set; }
         public bool IsManualTariffRate { get; set; }
         public bool IsManualBafRate { get; set; }
+        public bool WaiveBafMinimumHours { get; set; }
         public decimal DispatchRate { get; set; }
+        public decimal DispatchDiscount { get; set; }
+        public string DispatchChargeType { get; set; } = string.Empty;
         public decimal DispatchAmount { get; set; }
         public decimal BAFRate { get; set; }
         public decimal BAFDiscount { get; set; }
         public string BAFChargeType { get; set; } = string.Empty;
         public decimal BAFAmount { get; set; }
         public decimal TotalAmount { get; set; }
+        public decimal SbmaShareIfEnabled { get; set; }
         public string? Port { get; set; }
         public string? Terminal { get; set; }
     }

@@ -37,6 +37,8 @@ namespace IBSWeb.Areas.MSAP.Controllers
             ViewBag.FilterType = filterType;
             var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
             ViewBag.CanEditTicket = userId != null && await accessControl.HasAccessAsync(userId, ProcedureEnum.EditDispatchTicket);
+            ViewBag.CanViewBilling = userId != null && await accessControl.HasAccessAsync(userId, ProcedureEnum.ViewBillings);
+            ViewData["CanViewRates"] = await CanViewRatesAsync(userId);
             return View(Enumerable.Empty<DispatchTicket>());
         }
 
@@ -74,7 +76,7 @@ namespace IBSWeb.Areas.MSAP.Controllers
         {
             string? userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
             string? role = userId is not null ? await roleService.GetUserRoleAsync(userId) : null;
-            if ((imageFile == null || imageFile.Length == 0) && role is not (MsapRoles.Admin or MsapRoles.SuperAdmin))
+            if ((imageFile == null || imageFile.Length == 0) && role != MsapRoles.Admin)
             {
                 if (inlineEntry)
                 {
@@ -100,7 +102,7 @@ namespace IBSWeb.Areas.MSAP.Controllers
             {
                 if (inlineEntry)
                 {
-                    return Json(new { success = true, message = result.Message, redirectUrl = Url.Action("Details", "CustomerOrderSlip", new { id = viewModel.CustomerOrderSlipId, dispatchTicketId = result.Data }) });
+                    return Json(new { success = true, message = result.Message, redirectUrl = Url.Action("Details", "CustomerOrderSlip", new { id = viewModel.CustomerOrderSlipId }) });
                 }
                 TempData["success"] = result.Message;
 
@@ -159,6 +161,7 @@ namespace IBSWeb.Areas.MSAP.Controllers
 
             var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
             ViewBag.CanEditTicket = userId != null && await accessControl.HasAccessAsync(userId, ProcedureEnum.EditDispatchTicket);
+            ViewData["CanViewRates"] = await CanViewRatesAsync(userId);
 
             return View(model);
         }
@@ -239,7 +242,7 @@ namespace IBSWeb.Areas.MSAP.Controllers
             {
                 if (inlineEntry)
                 {
-                    return Json(new { success = true, message = result.Message, redirectUrl = Url.Action("Details", "CustomerOrderSlip", new { id = viewModel.CustomerOrderSlipId, dispatchTicketId = viewModel.DispatchTicketId }) });
+                    return Json(new { success = true, message = result.Message, redirectUrl = Url.Action("Details", "CustomerOrderSlip", new { id = viewModel.CustomerOrderSlipId }) });
                 }
                 TempData["success"] = result.Message;
 
@@ -261,29 +264,36 @@ namespace IBSWeb.Areas.MSAP.Controllers
             return RedirectToAction("EditTicket", new { id = viewModel.DispatchTicketId, customerOrderSlipId = viewModel.CustomerOrderSlipId });
         }
 
-        #endregion
-
-        [HttpGet]
-        [RequireAccess(ProcedureEnum.EditDispatchTicket)]
-        public async Task<IActionResult> PreviewCharges(int id, int customerOrderSlipId, CancellationToken ct)
-        {
-            var result = await dispatchTicketService.PreviewChargesAsync(id, customerOrderSlipId, ct);
-            return Json(new { success = result.IsSuccess, message = result.Message, data = result.Data });
-        }
-
         [HttpPost]
         [ValidateAntiForgeryToken]
-        [RequireAccess(ProcedureEnum.EditDispatchTicket, "Access denied. You don't have permission to recalculate ticket charges.")]
-        public async Task<IActionResult> RecalculateCharges(int id, int customerOrderSlipId, CancellationToken ct, string? reviewedFingerprint)
+        [RequireAccess(ProcedureEnum.EditDispatchTicket)]
+        public async Task<IActionResult> VoidTicket(int id, string reason, int? customerOrderSlipId, IFormFile? authorizationFile, CancellationToken cancellationToken)
         {
-            var result = await dispatchTicketService.RecalculateChargesAsync(id, customerOrderSlipId, User.Identity?.Name ?? "System", ct, reviewedFingerprint);
-            return Json(new
+            var username = User.Identity?.Name ?? "System";
+            var result = await dispatchTicketService.VoidTicketAsync(id, reason, username, cancellationToken, authorizationFile);
+            if (Request.Headers.XRequestedWith == "XMLHttpRequest")
             {
-                success = result.IsSuccess,
-                message = result.Message,
-                redirectUrl = result.IsSuccess ? Url.Action("Details", "CustomerOrderSlip", new { id = customerOrderSlipId, dispatchTicketId = id }) : null
-            });
+                return Json(new { success = result.IsSuccess, message = result.Message });
+            }
+
+            if (!result.IsSuccess)
+            {
+                TempData["error"] = result.Message;
+            }
+            else
+            {
+                TempData["success"] = result.Message;
+            }
+
+            if (customerOrderSlipId.HasValue)
+            {
+                return RedirectToAction("Details", "CustomerOrderSlip", new { id = customerOrderSlipId.Value });
+            }
+
+            return RedirectToAction(nameof(Index));
         }
+
+        #endregion
 
         #region AJAX Endpoints
 
@@ -308,17 +318,6 @@ namespace IBSWeb.Areas.MSAP.Controllers
         {
             var list = await dispatchTicketService.GetTerminalsByPortAsync(portId, cancellationToken);
             return Json(list);
-        }
-
-        /// <summary>
-        /// Retrieves a list of Dispatch Tickets filtered by status.
-        /// </summary>
-        [HttpGet]
-        [RequireAccess(ProcedureEnum.ViewOperations)]
-        public async Task<IActionResult> GetDispatchTicketList(string status, CancellationToken cancellationToken)
-        {
-            var items = await dispatchTicketService.GetDispatchTicketsByFilterAsync(status, cancellationToken);
-            return Json(items);
         }
 
         /// <summary>
@@ -387,6 +386,16 @@ namespace IBSWeb.Areas.MSAP.Controllers
         }
 
         #endregion
+
+        private async Task<bool> CanViewRatesAsync(string? userId)
+        {
+            return userId != null && await accessControl.HasAnyAccessAsync(
+                userId,
+                ProcedureEnum.ApproveSchedule,
+                ProcedureEnum.ManageRates,
+                ProcedureEnum.ApproveRateUpload,
+                ProcedureEnum.ViewBillings);
+        }
     }
 
 }

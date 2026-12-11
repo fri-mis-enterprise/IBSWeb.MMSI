@@ -18,7 +18,7 @@
             <span asp-validation-for="UserId" class="text-error"></span>
         </div>
     }
-    <p class="ui-caption ui-muted">Permissions apply to active Users. Admin and SuperAdmin can perform all supported workflow actions. Read access to related records follows the assigned work; it does not allow changes. Unchecked actions are denied.</p>
+    <p class="ui-caption ui-muted">Permissions apply to active Users. Admins can perform all supported workflow actions. Read access to related records follows the assigned work; it does not allow changes. Unchecked actions are denied.</p>
     <div class="ui-card-grid">
         <fieldset class="ui-panel ui-stack">
             <legend class="ui-section-title">Schedule and COS</legend>
@@ -42,17 +42,19 @@
         </fieldset>
         <fieldset class="ui-panel ui-stack">
             <legend class="ui-section-title">Billing</legend>
-            <p class="ui-caption ui-muted">Only eligible draft preparations can be edited or discarded. Final approval does not bypass completeness and revision checks.</p>
+            <p class="ui-caption ui-muted">Eligible draft preparations can be discarded and prepared again. Final approval does not bypass completeness and revision checks.</p>
             <label class="flex items-start gap-2 ui-body"><input asp-for="CanCreateBilling" class="form-check-input" /> <span>Prepare billing</span></label>
-            <label class="flex items-start gap-2 ui-body"><input asp-for="CanEditBilling" class="form-check-input" /> <span>Edit draft billing</span></label>
             <label class="flex items-start gap-2 ui-body"><input asp-for="CanDeleteBilling" class="form-check-input" /> <span>Discard draft preparation</span></label>
+            <label class="flex items-start gap-2 ui-body"><input asp-for="CanReviewBilling" class="form-check-input" /> <span>Review prepared billing (Commercial Reviewer)</span></label>
             <label class="flex items-start gap-2 ui-body"><input asp-for="CanApproveFinalBilling" class="form-check-input" /> <span>Approve final billing</span></label>
+            <label class="flex items-start gap-2 ui-body"><input asp-for="CanReverseBilling" class="form-check-input" /> <span>Reopen approved billing for revision</span></label>
         </fieldset>
         <fieldset class="ui-panel ui-stack">
             <legend class="ui-section-title">Collections and banking</legend>
-            <p class="ui-caption ui-muted">Receipt preparation and banking are independent. Grant both only when the user handles both responsibilities.</p>
+            <p class="ui-caption ui-muted">Receipt preparation, banking, and reverting banking steps are independent. Grant revert authority only to authorized reviewers.</p>
             <label class="flex items-start gap-2 ui-body"><input asp-for="CanCreateCollection" class="form-check-input" /> <span>Prepare / edit collection receipts</span></label>
             <label class="flex items-start gap-2 ui-body"><input asp-for="CanAccessTreasury" class="form-check-input" /> <span>Record deposits, clearing and returned checks</span></label>
+            <label class="flex items-start gap-2 ui-body"><input asp-for="CanRevertCollectionBanking" class="form-check-input" /> <span>Revert collection banking steps (deposit / clearing)</span></label>
         </fieldset>
         <fieldset class="ui-panel ui-stack">
             <legend class="ui-section-title">Other Tug Charges</legend>
@@ -61,9 +63,25 @@
             <label class="flex items-start gap-2 ui-body"><input asp-for="CanConfirmOtherTugCharges" class="form-check-input" /> <span>Confirm provider charges</span></label>
         </fieldset>
         <fieldset class="ui-panel ui-stack">
-            <legend class="ui-section-title">References and reports</legend>
+            <legend class="ui-section-title">Master files</legend>
+            <p class="ui-caption ui-muted">Each transit reference file is granted separately. Admins keep full access.</p>
+            <div class="grid grid-cols-1 gap-x-6 gap-y-2 md:grid-cols-2 lg:grid-cols-3">
+                <label class="flex items-start gap-2 ui-body"><input asp-for="CanManageCustomerMasterFile" class="form-check-input" /> <span>Customer</span></label>
+                <label class="flex items-start gap-2 ui-body"><input asp-for="CanManageServiceMasterFile" class="form-check-input" /> <span>Activities / Services</span></label>
+                <label class="flex items-start gap-2 ui-body"><input asp-for="CanManagePortMasterFile" class="form-check-input" /> <span>Ports</span></label>
+                <label class="flex items-start gap-2 ui-body"><input asp-for="CanManageTerminalMasterFile" class="form-check-input" /> <span>Terminals</span></label>
+                <label class="flex items-start gap-2 ui-body"><input asp-for="CanManageVesselMasterFile" class="form-check-input" /> <span>Vessels</span></label>
+                <label class="flex items-start gap-2 ui-body"><input asp-for="CanManageTugboatMasterFile" class="form-check-input" /> <span>Tugboats</span></label>
+                <label class="flex items-start gap-2 ui-body"><input asp-for="CanManageTugboatOwnerMasterFile" class="form-check-input" /> <span>Tugboat Company / Owner</span></label>
+                <label class="flex items-start gap-2 ui-body"><input asp-for="CanManageTugMasterMasterFile" class="form-check-input" /> <span>Tug Masters</span></label>
+                <label class="flex items-start gap-2 ui-body"><input asp-for="CanManagePrincipalMasterFile" class="form-check-input" /> <span>Principals</span></label>
+                <label class="flex items-start gap-2 ui-body"><input asp-for="CanManageBankAccountMasterFile" class="form-check-input" /> <span>Bank Account</span></label>
+                <label class="flex items-start gap-2 ui-body"><input asp-for="CanManageMsapImport" class="form-check-input" /> <span>Master File Import</span></label>
+            </div>
+        </fieldset>
+        <fieldset class="ui-panel ui-stack">
+            <legend class="ui-section-title">Reports</legend>
             <p class="ui-caption ui-muted">Reports allow reading linked workflow records without changing them.</p>
-            <label class="flex items-start gap-2 ui-body"><input asp-for="CanManageMaritimeMasterFile" class="form-check-input" /> <span>Maintain maritime master files</span></label>
             <label class="flex items-start gap-2 ui-body"><input asp-for="CanViewMaritimeReport" class="form-check-input" /> <span>View / export maritime reports</span></label>
         </fieldset>
     </div>

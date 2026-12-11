@@ -42,7 +42,16 @@ namespace IBS.Models.MSAP.Enums
 
         #region -- Master Files --
 
-        ManageMaritimeMasterFile,
+        ManageCustomerMasterFile = 40,
+        ManageServiceMasterFile,
+        ManagePortMasterFile,
+        ManageTerminalMasterFile,
+        ManageVesselMasterFile,
+        ManageTugboatMasterFile,
+        ManageTugboatOwnerMasterFile,
+        ManageTugMasterMasterFile,
+        ManagePrincipalMasterFile,
+        ManageBankAccountMasterFile,
 
         #endregion -- Master Files --
 
@@ -58,6 +67,7 @@ namespace IBS.Models.MSAP.Enums
         ApproveSchedule = 22,
         ApproveRateUpload = 23,
         ApproveFinalBilling = 24,
+        ReviewBilling = 33,
 
         #endregion -- Individual Workflow Approvals --
 
@@ -71,5 +81,6 @@ namespace IBS.Models.MSAP.Enums
         ViewBillings = 30,
         ViewCollections = 31,
         AccessMsap = 32,
+        RevertCollectionBanking = 50,
     }
 }

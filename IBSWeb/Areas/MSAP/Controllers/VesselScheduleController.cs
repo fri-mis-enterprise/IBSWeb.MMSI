@@ -12,6 +12,7 @@ using IBS.Utility.MSAP.Helpers;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Rendering;
+using Microsoft.EntityFrameworkCore;
 
 namespace IBSWeb.Areas.MSAP.Controllers
 {
@@ -20,41 +21,94 @@ namespace IBSWeb.Areas.MSAP.Controllers
     public class VesselScheduleController(
         IUnitOfWork unitOfWork,
         IVesselScheduleService scheduleService,
-        IAccessControlService accessControl) : Controller
+        IAccessControlService accessControl,
+        RateUploadService rates) : Controller
     {
         [HttpGet]
         [RequireAccess(ProcedureEnum.ViewOperations)]
         public async Task<IActionResult> Index(DateTime? month, CancellationToken ct, DateTime? date = null,
-            int? portId = null, int? terminalId = null, string? search = null, string? status = null)
+            DateTime? endDate = null, int? portId = null, int? terminalId = null, string? search = null, string? status = null, string? view = null, string? triage = null)
         {
             if (!ModelState.IsValid || search?.Length > 120)
             {
                 return BadRequest("Choose a valid month and a search of at most 120 characters.");
             }
 
-            var selected = month ?? date ?? DateTimeHelper.GetCurrentPhilippineTime();
+            var today = DateTimeHelper.GetCurrentPhilippineTime().Date;
+            var selected = month ?? date ?? today;
             var start = new DateTime(selected.Year, selected.Month, 1);
-            if (start.Year < 1900 || start.Year > 9998 || date.HasValue && (date.Value.Year < 1900 || date.Value.Year > 9998))
+            if (start.Year < 1900 || start.Year > 9998
+                || (date.HasValue && (date.Value.Year < 1900 || date.Value.Year > 9998))
+                || (endDate.HasValue && (endDate.Value.Year < 1900 || endDate.Value.Year > 9998)))
             {
                 return BadRequest("Choose a month between 1900 and 9998.");
             }
 
             var gridStart = start.AddDays(-(int)start.DayOfWeek);
-            if (date.HasValue && (date.Value < gridStart || date.Value >= gridStart.AddDays(42)))
+            var selectedDate = date?.Date;
+            var selectedEndDate = endDate?.Date;
+
+            if (!month.HasValue && !selectedDate.HasValue && !selectedEndDate.HasValue)
             {
-                date = new DateTime(start.Year, start.Month, Math.Min(date.Value.Day, DateTime.DaysInMonth(start.Year, start.Month)));
+                selectedDate = today;
+                selectedEndDate = today.AddDays(6);
+            }
+            else if (!selectedDate.HasValue)
+            {
+                selectedDate = start.Year == today.Year && start.Month == today.Month ? today : start;
+            }
+            else if (!selectedEndDate.HasValue && (selectedDate.Value < gridStart || selectedDate.Value >= gridStart.AddDays(42)))
+            {
+                selectedDate = new DateTime(start.Year, start.Month, Math.Min(selectedDate.Value.Day, DateTime.DaysInMonth(start.Year, start.Month)));
+            }
+
+            if (selectedEndDate.HasValue)
+            {
+                if (selectedEndDate.Value < selectedDate.Value)
+                {
+                    (selectedDate, selectedEndDate) = (selectedEndDate, selectedDate);
+                }
+
+                if ((selectedEndDate.Value - selectedDate.Value).TotalDays > 365)
+                {
+                    selectedEndDate = selectedDate.Value.AddDays(365);
+                }
+
+                if (selectedEndDate.Value == selectedDate.Value)
+                {
+                    selectedEndDate = null;
+                }
             }
 
             var result = await scheduleService.GetCalendarAsync(new VesselScheduleBoardViewModel
             {
                 Date = start,
-                SelectedDate = date?.Date,
+                SelectedDate = selectedDate,
+                SelectedEndDate = selectedEndDate,
                 PortId = portId,
                 TerminalId = terminalId,
                 Search = search,
-                Status = status
+                Status = status,
+                ViewMode = view ?? "calendar",
+                Triage = triage
             }, ct);
             return result.IsSuccess ? View(result.Data) : BadRequest(result.Message);
+        }
+
+        [HttpGet]
+        [RequireAccess(ProcedureEnum.ViewOperations)]
+        public async Task<IActionResult> GetCalendarSummary(DateTime? start, DateTime? end, int? portId = null,
+            int? terminalId = null, string? status = null, string? search = null, CancellationToken ct = default)
+        {
+            if (!ModelState.IsValid || search?.Length > 120 || !start.HasValue || !end.HasValue
+                || start.Value.Year < 1900 || end.Value.Year > 9998 || end.Value.Date < start.Value.Date)
+            {
+                return BadRequest(new { message = "Choose a valid date range." });
+            }
+
+            var days = await scheduleService.GetCalendarSummaryAsync(start.Value.Date, end.Value.Date.AddDays(1),
+                portId, terminalId, status, search, ct);
+            return Json(new { days });
         }
 
         [HttpGet]
@@ -77,7 +131,7 @@ namespace IBSWeb.Areas.MSAP.Controllers
 
         [HttpGet]
         [RequireAccess(ProcedureEnum.CreateCustomerOrderSlip)]
-        public async Task<IActionResult> Create(DateTime? date, CancellationToken ct)
+        public async Task<IActionResult> Create(DateTime? date, CancellationToken ct, int? portId = null, int? terminalId = null, string? returnUrl = null)
         {
             if (!ModelState.IsValid || date.HasValue && (date.Value.Year < 1900 || date.Value.Year > 9998))
             {
@@ -85,16 +139,23 @@ namespace IBSWeb.Areas.MSAP.Controllers
             }
 
             var start = date?.Date.AddHours(8) ?? DateTimeHelper.GetCurrentPhilippineTime();
-            var vm = new VesselScheduleViewModel { PlannedStart = start, PlannedEnd = start.AddHours(2) };
+            var vm = new VesselScheduleViewModel
+            {
+                PlannedStart = start,
+                PlannedEnd = start.AddHours(2),
+                PortId = portId.GetValueOrDefault(),
+                TerminalId = terminalId.GetValueOrDefault()
+            };
 
-            await PopulateDropdownsAsync(vm, ct);
+            await PopulateDropdownsAsync(vm, ct, vm.PortId > 0 ? vm.PortId : null);
+            ViewBag.ReturnUrl = NormalizeBoardReturnUrl(returnUrl);
             return View(vm);
         }
 
         [HttpPost]
         [ValidateAntiForgeryToken]
         [RequireAccess(ProcedureEnum.CreateCustomerOrderSlip)]
-        public async Task<IActionResult> Create(VesselScheduleViewModel vm, CancellationToken ct)
+        public async Task<IActionResult> Create(VesselScheduleViewModel vm, CancellationToken ct, string? returnUrl = null)
         {
             if (ModelState.IsValid)
             {
@@ -104,19 +165,20 @@ namespace IBSWeb.Areas.MSAP.Controllers
                 if (result.IsSuccess)
                 {
                     TempData["success"] = "Schedule created successfully.";
-                    return RedirectToAction(nameof(Details), new { id = result.Data });
+                    return RedirectToAction(nameof(Details), new { id = result.Data, returnUrl = NormalizeBoardReturnUrl(returnUrl) });
                 }
 
                 ModelState.AddModelError("", result.Message ?? "Failed to create schedule.");
             }
 
             await PopulateDropdownsAsync(vm, ct);
+            ViewBag.ReturnUrl = NormalizeBoardReturnUrl(returnUrl);
             return View(vm);
         }
 
         [HttpGet]
         [RequireAccess(ProcedureEnum.EditCustomerOrderSlip)]
-        public async Task<IActionResult> Edit(int id, CancellationToken ct)
+        public async Task<IActionResult> Edit(int id, CancellationToken ct, string? returnUrl = null)
         {
             var entity = await scheduleService.GetByIdAsync(id, ct);
             if (entity == null)
@@ -127,27 +189,26 @@ namespace IBSWeb.Areas.MSAP.Controllers
             if (entity.Status is MsapConstants.VesselScheduleStatus.Completed or MsapConstants.VesselScheduleStatus.Cancelled)
             {
                 TempData["error"] = "Completed and cancelled schedules are read-only.";
-                return RedirectToAction(nameof(Details), new { id });
+                return RedirectToAction(nameof(Details), new { id, returnUrl = NormalizeBoardReturnUrl(returnUrl) });
             }
 
-            var hasTickets = (entity.CustomerOrderSlipId.HasValue && await unitOfWork.DispatchTicket.GetAsync(t => t.CustomerOrderSlipId == entity.CustomerOrderSlipId.Value, ct) != null)
-                || (entity.ServiceEntries.Count > 0 && await unitOfWork.DispatchTicket.GetAsync(t => entity.ServiceEntries.Select(e => (int?)e.VesselScheduleServiceEntryId).Contains(t.VesselScheduleServiceEntryId), ct) != null);
-            var hasBilling = entity.CustomerOrderSlipId.HasValue && await unitOfWork.Billing.GetAsync(b => b.CustomerOrderSlipId == entity.CustomerOrderSlipId.Value, ct) != null;
-            if (hasTickets || hasBilling)
+            var eligibility = await scheduleService.GetActionEligibilityAsync(entity, ct);
+            if (eligibility.HasActiveTickets || eligibility.HasBilling)
             {
                 TempData["error"] = "Cannot edit schedule once actual tickets or billing exist.";
-                return RedirectToAction(nameof(Details), new { id });
+                return RedirectToAction(nameof(Details), new { id, returnUrl = NormalizeBoardReturnUrl(returnUrl) });
             }
 
             var vm = MapToViewModel(entity);
             await PopulateDropdownsAsync(vm, ct, entity.PortId);
+            ViewBag.ReturnUrl = NormalizeBoardReturnUrl(returnUrl);
             return View(vm);
         }
 
         [HttpPost]
         [ValidateAntiForgeryToken]
         [RequireAccess(ProcedureEnum.EditCustomerOrderSlip)]
-        public async Task<IActionResult> Edit(VesselScheduleViewModel vm, CancellationToken ct)
+        public async Task<IActionResult> Edit(VesselScheduleViewModel vm, CancellationToken ct, string? returnUrl = null)
         {
             if (ModelState.IsValid)
             {
@@ -159,7 +220,7 @@ namespace IBSWeb.Areas.MSAP.Controllers
                 if (result.IsSuccess)
                 {
                     TempData["success"] = result.Message;
-                    return RedirectToAction(nameof(Details), new { id = vm.VesselScheduleId });
+                    return RedirectToAction(nameof(Details), new { id = vm.VesselScheduleId, returnUrl = NormalizeBoardReturnUrl(returnUrl) });
                 }
 
                 ModelState.AddModelError("", result.Message ?? "Failed to update schedule.");
@@ -171,41 +232,74 @@ namespace IBSWeb.Areas.MSAP.Controllers
             vm.ApprovedRevision = existing?.ApprovedRevision;
             ModelState.Remove(nameof(vm.Status));
             await PopulateDropdownsAsync(vm, ct);
+            ViewBag.ReturnUrl = NormalizeBoardReturnUrl(returnUrl);
             return View(vm);
         }
 
         [HttpGet]
         [RequireAccess(ProcedureEnum.ViewOperations)]
-        public async Task<IActionResult> Details(int id, CancellationToken ct)
+        public async Task<IActionResult> Details(int id, CancellationToken ct, string? returnUrl = null)
         {
+            ViewBag.ReturnUrl = NormalizeBoardReturnUrl(returnUrl);
             var schedule = await LoadDetailsAsync(id, ct);
             if (schedule == null)
             {
                 return NotFound();
             }
             await SetActionPermissionsAsync();
+            var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            ViewBag.CanPrepareRates = userId != null && await accessControl.HasAccessAsync(userId, ProcedureEnum.ManageRates);
+            ViewBag.CanApproveRates = userId != null && await accessControl.HasAccessAsync(userId, ProcedureEnum.ApproveRateUpload);
+            ViewBag.CanManageRates = ViewBag.CanPrepareRates == true || ViewBag.CanApproveRates == true;
+            ViewBag.CanCaptureRates = ViewBag.CanManageRates;
+            var canViewRates = ViewBag.CanConfirm == true || ViewBag.CanManageRates == true;
+            var rateCaptures = canViewRates
+                ? await rates.GetScheduleCapturesAsync(schedule, ct)
+                : new List<ScheduleRateCaptureViewModel>();
+            ViewBag.RateCaptures = rateCaptures;
+            ViewBag.RateSetup = canViewRates
+                ? await rates.GetScheduleRateSetupAsync(schedule, rateCaptures, ct)
+                : null;
             ViewData["JobProgressActionStage"] = 1;
             ViewData["JobProgressActionTargetId"] = id;
-            var job = schedule.CustomerOrderSlipId.HasValue
-                ? await unitOfWork.CustomerOrderSlip.GetAsync(j => j.CustomerOrderSlipId == schedule.CustomerOrderSlipId.Value, ct)
-                : null;
-            ViewBag.JobProgress = await JobProgressCalculator.LoadAsync(unitOfWork, job, schedule, ct);
+            var eligibility = await scheduleService.GetActionEligibilityAsync(schedule, ct);
+            ViewBag.JobProgress = await JobProgressCalculator.LoadAsync(unitOfWork, eligibility.Job, schedule, ct);
 
-            var hasTickets = (schedule.CustomerOrderSlipId.HasValue && await unitOfWork.DispatchTicket.GetAsync(t => t.CustomerOrderSlipId == schedule.CustomerOrderSlipId.Value, ct) != null)
-                || (schedule.ServiceEntries.Count > 0 && await unitOfWork.DispatchTicket.GetAsync(t => schedule.ServiceEntries.Select(e => (int?)e.VesselScheduleServiceEntryId).Contains(t.VesselScheduleServiceEntryId), ct) != null);
-            bool hasBilling = schedule.CustomerOrderSlipId.HasValue && await unitOfWork.Billing.GetAsync(b => b.CustomerOrderSlipId == schedule.CustomerOrderSlipId, ct) != null;
-            bool hasActiveTickets = schedule.CustomerOrderSlipId.HasValue && await unitOfWork.DispatchTicket.GetAsync(t => t.CustomerOrderSlipId == schedule.CustomerOrderSlipId
-                && (t.Status != MsapConstants.DispatchTicketStatus.Deleted || t.BillingId != null), ct) != null;
-
-            ViewBag.HasDispatchTickets = hasTickets;
+            ViewBag.HasDispatchTickets = eligibility.HasActiveTickets;
             var closed = schedule.Status is MsapConstants.VesselScheduleStatus.Completed or MsapConstants.VesselScheduleStatus.Cancelled;
-            ViewBag.CanRevise = !closed && ViewBag.CanEdit == true && !hasTickets && !hasBilling && !schedule.ServiceEntries.Any(e => e.CancelledAt.HasValue)
-                && (job == null || job.Status == MsapConstants.CustomerOrderSlipStatus.Open);
-            ViewBag.CanComplete = job != null && !closed
-                && ((JobProgressViewModel)ViewBag.JobProgress).Stage >= JobProgressCalculator.TariffStage
-                && CustomerOrderSlipService.CanCompleteService(await unitOfWork.DispatchTicket.GetAllAsync(t => t.CustomerOrderSlipId == job.CustomerOrderSlipId, ct));
-            ViewBag.CanCancel = schedule.CustomerOrderSlipId == null || (job?.Status == MsapConstants.CustomerOrderSlipStatus.Open && !hasActiveTickets && !hasBilling);
+            ViewBag.CanRevise = ViewBag.CanEdit == true && eligibility.CanRevise;
+            ViewBag.CanCancel = eligibility.CanCancel;
+            var isPendingReview = !closed
+                && (!schedule.CustomerOrderSlipId.HasValue || schedule.ApprovedRevision != schedule.Revision || schedule.Status == MsapConstants.VesselScheduleStatus.Tentative);
+            var isPendingReapproval = isPendingReview && schedule.ApprovedRevision.HasValue;
+            if (isPendingReapproval)
+            {
+                var (changes, addedTugboatIds, addedEntryIds) = await scheduleService.GetPendingRevisionChangesAsync(id, ct);
+                ViewBag.RevisionChanges = changes;
+                ViewBag.AddedTugboatIds = addedTugboatIds;
+                ViewBag.AddedServiceEntryIds = addedEntryIds;
+            }
+            else
+            {
+                ViewBag.RevisionChanges = new List<MsapFieldChange>();
+                ViewBag.AddedTugboatIds = new HashSet<int>();
+                ViewBag.AddedServiceEntryIds = new HashSet<int>();
+            }
             return View(schedule);
+        }
+
+        [HttpGet]
+        [RequireAccess(ProcedureEnum.ViewOperations)]
+        public async Task<IActionResult> Revisions(int id, string? field, CancellationToken ct)
+        {
+            var schedule = await LoadDetailsAsync(id, ct);
+            if (schedule == null)
+            {
+                return NotFound();
+            }
+
+            var vm = await scheduleService.GetRevisionHistoryAsync(schedule, field, ct);
+            return View(vm);
         }
 
         private async Task SetActionPermissionsAsync()
@@ -228,36 +322,25 @@ namespace IBSWeb.Areas.MSAP.Controllers
                 : RedirectToAction(nameof(Details), new { id });
         }
 
-        [HttpGet]
-        [RequireAccess(ProcedureEnum.ApproveSchedule)]
-        public async Task<IActionResult> Confirm(int id, CancellationToken ct)
-        {
-            var schedule = await LoadDetailsAsync(id, ct);
-            if (schedule == null)
-            {
-                return NotFound();
-            }
-            if ((schedule.CustomerOrderSlipId.HasValue && schedule.ApprovedRevision == schedule.Revision)
-                || schedule.Status is MsapConstants.VesselScheduleStatus.Completed or MsapConstants.VesselScheduleStatus.Cancelled)
-            {
-                return RedirectToAction(nameof(Details), new { id });
-            }
-            return Request.Headers["X-Requested-With"] == "XMLHttpRequest"
-                ? PartialView("_ConfirmSchedule", schedule)
-                : RedirectToAction(nameof(Details), new { id });
-        }
-
         [HttpPost]
         [ValidateAntiForgeryToken]
         [RequireAccess(ProcedureEnum.ApproveSchedule)]
-        public async Task<IActionResult> Confirm(int id, DateTime reviewedAt, bool allowConflicts, CancellationToken ct)
+        public async Task<IActionResult> Confirm(int id, DateTime reviewedAt, bool allowConflicts, CancellationToken ct,
+            string? rateAcknowledgement = null)
         {
             if (!ModelState.IsValid)
             {
                 return Json(new { success = false, message = "Review the schedule again before confirming." });
             }
             var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
-            var result = await scheduleService.ConfirmAsync(id, reviewedAt, User.Identity?.Name ?? "system", ct, allowConflicts, userId);
+            if (userId == null)
+            {
+                return StatusCode(503, new { success = false, message = "Rate review is unavailable. Try again." });
+            }
+
+            var (result, acknowledgement) = await rates.ConfirmScheduleAsync(scheduleService, id, reviewedAt,
+                allowConflicts,
+                rateAcknowledgement, User.Identity?.Name ?? "system", userId, ct);
             if (result.IsSuccess)
             {
                 TempData["success"] = result.Message;
@@ -266,6 +349,7 @@ namespace IBSWeb.Areas.MSAP.Controllers
             {
                 success = result.IsSuccess,
                 message = result.Message,
+                rateAcknowledgement = acknowledgement,
                 requiresConflictAcknowledgement = !allowConflicts && result.Message?.StartsWith("Overlapping plans:", StringComparison.Ordinal) == true,
                 redirectUrl = result.IsSuccess ? Url.Action("Details", "CustomerOrderSlip", new { area = "MSAP", id = result.Data }) : null
             });
@@ -274,9 +358,9 @@ namespace IBSWeb.Areas.MSAP.Controllers
         [HttpPost]
         [ValidateAntiForgeryToken]
         [RequireAccess(ProcedureEnum.EditCustomerOrderSlip)]
-        public async Task<IActionResult> Cancel(int id, CancellationToken ct)
+        public async Task<IActionResult> Cancel(int id, string? reason, CancellationToken ct)
         {
-            return await ChangeStatusAsync(id, MsapConstants.VesselScheduleStatus.Cancelled, ct);
+            return await ChangeStatusAsync(id, MsapConstants.VesselScheduleStatus.Cancelled, reason, ct);
         }
 
         [HttpPost]
@@ -284,26 +368,24 @@ namespace IBSWeb.Areas.MSAP.Controllers
         [RequireAccess(ProcedureEnum.EditCustomerOrderSlip)]
         public async Task<IActionResult> Complete(int id, CancellationToken ct)
         {
-            return await ChangeStatusAsync(id, MsapConstants.VesselScheduleStatus.Completed, ct);
+            return await ChangeStatusAsync(id, MsapConstants.VesselScheduleStatus.Completed, null, ct);
         }
 
-        private async Task<IActionResult> ChangeStatusAsync(int id, string status, CancellationToken ct)
+        private async Task<IActionResult> ChangeStatusAsync(int id, string status, string? reason, CancellationToken ct)
         {
-            var result = await scheduleService.ChangeStatusAsync(id, status, User.Identity?.Name ?? "system", ct);
+            var result = await scheduleService.ChangeStatusAsync(id, status, User.Identity?.Name ?? "system", reason, ct);
             TempData[result.IsSuccess ? "success" : "error"] = result.Message;
             return RedirectToAction(nameof(Details), new { id });
         }
 
         private async Task<VesselSchedule?> LoadDetailsAsync(int id, CancellationToken ct)
         {
-            var entity = await unitOfWork.VesselSchedule.GetScheduleWithDetailsAsync(id, ct);
-            if (entity == null)
+            var schedule = await unitOfWork.VesselSchedule.GetScheduleWithDetailsAsync(id, ct);
+            if (schedule == null)
             {
                 return null;
             }
 
-            var schedule = (await scheduleService.GetSchedulesAsync(entity.PlannedStart, entity.PlannedEnd, ct))
-                .FirstOrDefault(s => s.VesselScheduleId == id) ?? entity;
             var tugIds = string.IsNullOrEmpty(schedule.AssignedTugboatIds)
                 ? new List<int>() : JsonSerializer.Deserialize<List<int>>(schedule.AssignedTugboatIds) ?? [];
             var assignedTugboats = (await unitOfWork.Tugboat.GetAllAsync(t => tugIds.Contains(t.TugboatId), ct))
@@ -315,7 +397,7 @@ namespace IBSWeb.Areas.MSAP.Controllers
         }
 
         [HttpGet]
-        [RequireAccess(ProcedureEnum.ViewOperations)]
+        [RequireAnyAccess(ProcedureEnum.ApproveSchedule, ProcedureEnum.ManageRates, ProcedureEnum.ApproveRateUpload)]
         public async Task<IActionResult> GetCustomerDiscount(int customerId, CancellationToken ct)
         {
             var customer = await unitOfWork.Customer.GetAsync(c => c.CustomerId == customerId, ct);
@@ -323,8 +405,8 @@ namespace IBSWeb.Areas.MSAP.Controllers
         }
 
         [HttpGet]
-        [RequireAccess(ProcedureEnum.ViewOperations)]
-        public async Task<IActionResult> GetTariffRate(int customerId, int terminalId, int serviceId, DateTime? date, CancellationToken ct)
+        [RequireAnyAccess(ProcedureEnum.ApproveSchedule, ProcedureEnum.ManageRates, ProcedureEnum.ApproveRateUpload)]
+        public async Task<IActionResult> GetTariffRate(int customerId, int terminalId, int serviceId, DateTime? date, CancellationToken ct, string? vesselType = null)
         {
             if (customerId <= 0 || serviceId <= 0)
             {
@@ -333,14 +415,21 @@ namespace IBSWeb.Areas.MSAP.Controllers
 
             var asOfDate = DateOnly.FromDateTime(date ?? DateTimeHelper.GetCurrentPhilippineTime());
 
-            var rate = await unitOfWork.TariffTable.GetApplicableRateAsync(customerId, terminalId, serviceId, asOfDate, ct);
+            var rate = await unitOfWork.TariffTable.GetApplicableRateAsync(customerId, terminalId, serviceId, asOfDate, ct, vesselType);
 
             var bafRate = await unitOfWork.BafTable.GetApplicableRateAsync(customerId, terminalId, serviceId, asOfDate, ct);
+            if (!ScheduledTicketCharges.HasValidBafCoverage(bafRate, asOfDate))
+            {
+                bafRate = null;
+            }
+
             return Json(new
             {
                 exists = rate != null || bafRate != null,
                 tariffRate = rate?.Dispatch,
-                bafRate = bafRate?.Amount
+                bafRate = bafRate?.Amount,
+                splitAcrossScheduleTickets = rate?.SplitAcrossScheduleTickets ?? false,
+                waiveBafMinimumHours = bafRate?.WaiveMinimumHours ?? false
             });
         }
 
@@ -348,8 +437,11 @@ namespace IBSWeb.Areas.MSAP.Controllers
         [RequireAccess(ProcedureEnum.ViewOperations)]
         public async Task<IActionResult> GetTerminalsByPort(int portId, CancellationToken ct)
         {
-            var terminals = await unitOfWork.Terminal.GetAllAsync(t => t.PortId == portId, ct);
-            return Json(terminals.OrderBy(t => t.TerminalName).Select(t => new { value = t.TerminalId.ToString(), text = t.TerminalName }));
+            var terminals = await unitOfWork.Terminal.GetAllQuery(t => t.PortId == portId)
+                .OrderBy(t => t.TerminalName)
+                .Select(t => new { value = t.TerminalId.ToString(), text = t.TerminalName, isIoc = t.IsIoc })
+                .ToListAsync(ct);
+            return Json(terminals);
         }
 
         [HttpGet]
@@ -383,31 +475,36 @@ namespace IBSWeb.Areas.MSAP.Controllers
         private async Task PopulateDropdownsAsync(VesselScheduleViewModel vm, CancellationToken ct, int? selectedPortId = null)
         {
             vm.Customers = await unitOfWork.GetCustomerListAsyncById(ct);
-            vm.Vessels = (await unitOfWork.Vessel.GetAllAsync(null, ct))
+            vm.Vessels = await unitOfWork.Vessel.GetAllQuery()
                 .OrderBy(v => v.VesselName)
-                .Select(v => new SelectListItem { Value = v.VesselId.ToString(), Text = $"{v.VesselName} ({v.VesselNumber})" })
-                .ToList();
-            vm.Ports = (await unitOfWork.Port.GetAllAsync(null, ct))
-                .OrderBy(p => p.PortName)
-                .Select(p => new SelectListItem { Value = p.PortId.ToString(), Text = p.PortName })
-                .ToList();
-            var allTugboats = (await unitOfWork.Tugboat.GetAllAsync(null, ct))
+                .Select(v => new SelectListItem { Value = v.VesselId.ToString(), Text = v.VesselName + " (" + v.VesselNumber + ")" })
+                .ToListAsync(ct);
+            vm.Ports = await unitOfWork.Port.GetMsapPortsSelectList(ct);
+            var allTugboats = await unitOfWork.Tugboat.GetAllQuery()
                 .OrderBy(t => t.TugboatName)
-                .ToList();
+                .Select(t => new { t.TugboatId, t.TugboatName, t.TugboatNumber, t.IsCompanyOwned })
+                .ToListAsync(ct);
             vm.Tugboats = allTugboats
                 .Select(t => new SelectListItem { Value = t.TugboatId.ToString(), Text = $"{t.TugboatName} (#{t.TugboatNumber})" })
                 .ToList();
             ViewBag.TugboatOwnerMap = allTugboats.ToDictionary(t => t.TugboatId, t => t.IsCompanyOwned);
-            vm.Services = (await unitOfWork.Service.GetAllAsync(null, ct))
+            ViewBag.AllTugboatMeta = allTugboats
+                .Select(t => new { id = t.TugboatId, name = t.TugboatName, number = t.TugboatNumber, isCompanyOwned = t.IsCompanyOwned })
+                .ToList();
+            vm.Services = await unitOfWork.Service.GetAllQuery()
                 .OrderBy(s => s.ServiceName)
                 .Select(s => new SelectListItem { Value = s.ServiceId.ToString(), Text = s.ServiceName })
-                .ToList();
+                .ToListAsync(ct);
 
             var portId = selectedPortId ?? vm.PortId;
             if (portId > 0)
             {
-                vm.Terminals = (await unitOfWork.Terminal.GetAllAsync(t => t.PortId == portId, ct))
+                var terminals = await unitOfWork.Terminal.GetAllQuery(t => t.PortId == portId)
                     .OrderBy(t => t.TerminalName)
+                    .Select(t => new { t.TerminalId, t.TerminalName, t.IsIoc })
+                    .ToListAsync(ct);
+                ViewBag.TerminalIocMap = terminals.ToDictionary(t => t.TerminalId, t => t.IsIoc);
+                vm.Terminals = terminals
                     .Select(t => new SelectListItem { Value = t.TerminalId.ToString(), Text = t.TerminalName })
                     .ToList();
             }
@@ -427,6 +524,7 @@ namespace IBSWeb.Areas.MSAP.Controllers
                     ? JsonSerializer.Serialize(vm.SelectedTugboatIds.Distinct())
                     : null,
                 VoyageNumber = vm.VoyageNumber,
+                IsIoc = vm.IsIoc,
                 Notes = vm.Notes,
                 CosDiscountPercent = vm.CosDiscountPercent,
                 SkipCosDiscount = vm.SkipCosDiscount,
@@ -438,10 +536,10 @@ namespace IBSWeb.Areas.MSAP.Controllers
                         VesselScheduleId = vm.VesselScheduleId,
                         TugboatId = e.TugboatId,
                         ServiceId = e.ServiceId,
-                        TariffBasis = e.TariffBasis,
-                        BafMethod = e.BafMethod,
-                        ManualTariffRate = e.ManualTariffRate,
-                        ManualBafRate = e.ManualBafRate
+                        TariffBasis = TariffChargeBasis.PerHour,
+                        BafMethod = BafCalculationMethod.PerHour,
+                        ManualTariffRate = null,
+                        ManualBafRate = null
                     }).ToList() ?? []
             };
             return entity;
@@ -464,6 +562,7 @@ namespace IBSWeb.Areas.MSAP.Controllers
                 PlannedEnd = entity.PlannedEnd,
                 SelectedTugboatIds = tugIds,
                 VoyageNumber = entity.VoyageNumber,
+                IsIoc = entity.IsIoc,
                 Status = entity.Status,
                 Notes = entity.Notes,
                 CosDiscountPercent = entity.CosDiscountPercent,
@@ -484,6 +583,22 @@ namespace IBSWeb.Areas.MSAP.Controllers
                     ManualBafRate = e.ManualBafRate
                 }).ToList() ?? []
             };
+        }
+        private string? NormalizeBoardReturnUrl(string? returnUrl)
+        {
+            if (string.IsNullOrWhiteSpace(returnUrl))
+            {
+                return null;
+            }
+
+            var trimmed = returnUrl.Trim();
+            var isLocal = Url != null
+                ? Url.IsLocalUrl(trimmed)
+                : trimmed.StartsWith("/", StringComparison.Ordinal) && !trimmed.StartsWith("//", StringComparison.Ordinal);
+
+            return isLocal && trimmed.StartsWith("/MSAP/VesselSchedule", StringComparison.OrdinalIgnoreCase)
+                ? trimmed
+                : null;
         }
     }
 }

@@ -1,12 +1,13 @@
 using IBS.DataAccess.MSAP.Repository.MasterFile.IRepository;
 using IBS.DataAccess.MSAP.Repository.Msap.IRepository;
+using IBS.Models.MSAP;
 using Microsoft.AspNetCore.Mvc.Rendering;
-using ITermsRepository = IBS.DataAccess.Repository.Filpride.IRepository.ITermsRepository;
 
 namespace IBS.DataAccess.MSAP.Repository.IRepository
 {
     public interface IUnitOfWork : IDisposable
     {
+        IRepository<AppSetting> AppSetting { get; }
         ICompanyRepository Company { get; }
 
         Task SaveAsync(CancellationToken cancellationToken = default);
@@ -15,31 +16,17 @@ namespace IBS.DataAccess.MSAP.Repository.IRepository
 
         #region--Master Files
 
-        ISupplierRepository Supplier { get; }
         ICustomerRepository Customer { get; }
         IAuditTrailRepository AuditTrail { get; }
-        IEmployeeRepository Employee { get; }
         ITermsRepository Terms { get; }
 
         Task<List<SelectListItem>> GetCustomerListAsyncById(CancellationToken cancellationToken = default);
 
-        Task<List<SelectListItem>> GetSupplierListAsyncById(string company, CancellationToken cancellationToken = default);
-
-        Task<List<SelectListItem>> GetTradeSupplierListAsyncById(string company, CancellationToken cancellationToken = default);
-
-        Task<List<SelectListItem>> GetNonTradeSupplierListAsyncById(string company, CancellationToken cancellationToken = default);
-
-        Task<List<SelectListItem>> GetHaulerListAsyncById(string company, CancellationToken cancellationToken = default);
-
         Task<List<SelectListItem>> GetBankAccountListById(CancellationToken cancellationToken = default);
-
-        Task<List<SelectListItem>> GetEmployeeListById(CancellationToken cancellationToken = default);
 
         Task<List<SelectListItem>> GetCompanyListAsyncByName(CancellationToken cancellationToken = default);
 
         Task<List<SelectListItem>> GetCompanyListAsyncById(CancellationToken cancellationToken = default);
-
-        Task<List<SelectListItem>> GetCashierListAsyncByUsernameAsync(CancellationToken cancellationToken = default);
 
 
         #endregion
@@ -63,6 +50,7 @@ namespace IBS.DataAccess.MSAP.Repository.IRepository
         IBafTableRepository BafTable { get; }
         IPortRepository Port { get; }
         IPrincipalRepository Principal { get; }
+        IRepository<IBS.Models.MSAP.MasterFile.MsapRepresentative> Representative { get; }
         ITerminalRepository Terminal { get; }
         ITugboatRepository Tugboat { get; }
         ITugMasterRepository TugMaster { get; }
@@ -76,6 +64,7 @@ namespace IBS.DataAccess.MSAP.Repository.IRepository
         #region -- Posting Period --
 
         IPostedPeriodRepository PostedPeriod { get; }
+        IMsapAdjustmentLogRepository MsapAdjustmentLog { get; }
 
         #endregion
 

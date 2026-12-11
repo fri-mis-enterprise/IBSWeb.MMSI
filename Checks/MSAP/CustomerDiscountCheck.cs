@@ -4,6 +4,7 @@ using IBS.DataAccess.MSAP.Data;
 using IBS.DataAccess.MSAP.Repository.IRepository;
 using IBS.Models;
 using IBS.Models.MSAP.MasterFile;
+using IBS.Services;
 using IBSWeb.Areas.MSAP.Controllers;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
@@ -27,7 +28,7 @@ namespace Checks.MSAP
                 User = new ClaimsPrincipal(new ClaimsIdentity([
                     new Claim(ClaimTypes.NameIdentifier, "shared-check"), new Claim(ClaimTypes.Name, "Discount check")], "check"))
             };
-            var controller = new CustomerController(work, NullLogger<CustomerController>.Instance, users, db)
+            var controller = new CustomerController(work, NullLogger<CustomerController>.Instance, users)
             {
                 ControllerContext = new ControllerContext { HttpContext = http },
                 TempData = tempData.GetTempData(http)
@@ -67,11 +68,6 @@ namespace Checks.MSAP
             controller.ModelState.Clear();
             ExcelPackage.Configure(options => options.Configuration = new ConfigurationBuilder()
                 .SetBasePath(Path.GetFullPath("IBSWeb")).AddJsonFile("appsettings.json").Build());
-            var export = (FileContentResult)await controller.Export(saved.CustomerId.ToString());
-            using var package = new ExcelPackage(new MemoryStream(export.FileContents));
-            Check(package.Workbook.Worksheets[0].Cells[1, 14].Text == "DefaultCosDiscountPercent"
-                && package.Workbook.Worksheets[0].Cells[2, 14].GetValue<decimal>() == 12.5m,
-                "Customer export lost the default discount.");
             var masterController = new MasterFileController(users, work, NullLogger<MasterFileController>.Instance)
             {
                 ControllerContext = new ControllerContext { HttpContext = http },
@@ -79,8 +75,8 @@ namespace Checks.MSAP
             };
             var masterExport = (FileStreamResult)await masterController.GenerateExcel("customer", default, null!);
             using var masterPackage = new ExcelPackage(masterExport.FileStream);
-            Check(masterPackage.Workbook.Worksheets[0].Cells[6, 13].Text == "DEFAULT COS DISCOUNT (%)"
-                && masterPackage.Workbook.Worksheets[0].Cells[7, 13].GetValue<decimal>() == 12.5m,
+            Check(masterPackage.Workbook.Worksheets[0].Cells[6, 12].Text == "DEFAULT COS DISCOUNT (%)"
+                && masterPackage.Workbook.Worksheets[0].Cells[7, 12].GetValue<decimal>() == 12.5m,
                 "Customer master export lost the default discount.");
 
             await using Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction transaction = await db.Database.BeginTransactionAsync();

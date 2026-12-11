@@ -6,6 +6,10 @@ namespace IBS.DataAccess.MSAP.Repository.Msap.IRepository
 {
     public interface IDispatchTicketRepository : IRepository<DispatchTicket>
     {
+        Task<List<DispatchTicket>> GetOtherTugChargeTicketsAsync(int cosId, CancellationToken ct);
+
+        Task<List<int>> GetOtherTugChargeIdsByCosAsync(int cosId, CancellationToken ct = default);
+
         Task SaveAsync(CancellationToken cancellationToken);
 
         Task<DispatchTicket?> GetDispatchTicketWithDetailsAsync(int id, CancellationToken cancellationToken = default);

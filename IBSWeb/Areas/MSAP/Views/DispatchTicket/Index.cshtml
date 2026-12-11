@@ -1,6 +1,5 @@
 @{
 
-
     ViewData["Title"] = "Dispatch Tickets";
     ViewData["IsFullWidth"] = true;
     var hasFrom = DateOnly.TryParseExact(Context.Request.Query["from"], "yyyy-MM-dd", out var periodFrom);
@@ -25,9 +24,10 @@
         <!-- Filter Group -->
         <div class="flex flex-wrap gap-2">
             <button id="filterAll" class="modern-btn-secondary active">ALL</button>
-            <button id="filterCalculationPending" class="modern-btn-secondary">CALCULATION PENDING</button>
+            <button id="filterCalculationPending" class="modern-btn-secondary">AWAITING RATE</button>
             <button id="filterForBilling" class="modern-btn-secondary">FOR BILLING</button>
             <button id="filterBilled" class="modern-btn-secondary">BILLED</button>
+            <button id="filterVoided" class="modern-btn-secondary">VOIDED</button>
         </div>
 
         @if (hasPeriod)
@@ -74,30 +74,14 @@
     </main>
 </div>
 
-<style>
-    .modern-btn-secondary.active {
-        background-color: var(--primary);
-        color: white;
-        border-color: var(--primary);
-    }
-    .modern-btn-secondary.modern-btn-error.active {
-        background-color: var(--error);
-        color: white;
-        border-color: var(--error);
-    }
-</style>
-
 @section Scripts {
-    <script>
-        window.IBS_TOUR_STEPS = [
-            { selector: '#filterAll', title: 'Ticket status filters', text: 'Choose a status above the registry to focus on tickets awaiting calculation, ready for billing, or billed.', interactive: false },
-            { selector: '#dateFilter', title: 'Filter by date', text: 'Filter tickets by dispatch date. A date range may also be applied from another screen and can be cleared above the registry.', interactive: false },
-            { selector: '#paginatedTable', title: 'Ticket registry', text: 'Review service times, vessel, tugboat, customer, billing link, and status. Open a ticket number to inspect it or use Actions for permitted work.', interactive: false }
-        ];
-    </script>
+
     <script>
         $(document).ready(function () {
             const previewUrl = '@Url.Action("Preview", "DispatchTicket")';
+            const cosDetailsUrl = '@Url.Action("Details", "CustomerOrderSlip", new { area = "MSAP" })';
+            const billingReviewUrl = '@Url.Action("Review", "Billing", new { area = "MSAP" })';
+            const canViewBilling = @((ViewBag.CanViewBilling as bool? ?? false).ToString().ToLowerInvariant());
             let filterType = '@ViewBag.FilterType';
 
             const urlParams = new URLSearchParams(window.location.search);
@@ -106,6 +90,7 @@
 
             let table = $('#paginatedTable').DataTable(ModernTable.config({
                 order: [[0, 'desc']],
+                placeholder: 'Search ticket #, COS #, billing #, customer, vessel, tug, port...',
                 stateLoadParams: function(settings, data) {
                     if (periodSearch) {
                         data.search.search = '';
@@ -120,12 +105,32 @@
                 }),
                 columns: [
                     { data: "date", defaultContent: "" },
-                    { data: "cosNumber", defaultContent: "" },
+                    {
+                        data: "cosNumber",
+                        defaultContent: "",
+                        render: (data, type, row) => {
+                            if (!data) return "";
+                            const text = ModernTable.render.text(data);
+                            return row.customerOrderSlipId
+                                ? `<a href="${cosDetailsUrl}?id=${row.customerOrderSlipId}" style="text-decoration:none; color: var(--primary)">${text}</a>`
+                                : text;
+                        }
+                    },
                     {
                         data: "dispatchNumber",
-                        render: (data, type, row) => `<a href="${previewUrl}?id=${row.dispatchTicketId}" class="font-bold" style="text-decoration:none; color: var(--primary)">${data}</a>`
+                        render: (data, type, row) => `<a href="${previewUrl}?id=${row.dispatchTicketId}" class="font-bold" style="text-decoration:none; color: var(--primary)">${ModernTable.render.text(data)}</a>`
                     },
-                    { data: "billing.msapBillingNumber", defaultContent: "" },
+                    {
+                        data: "billing.msapBillingNumber",
+                        defaultContent: "",
+                        render: (data, type, row) => {
+                            if (!data) return "";
+                            const text = ModernTable.render.text(data);
+                            return canViewBilling && row.billingId
+                                ? `<a href="${billingReviewUrl}?id=${row.billingId}" style="text-decoration:none; color: var(--primary)">${text}</a>`
+                                : text;
+                        }
+                    },
                     {
                         data: "dateLeft",
                         render: (data, type, row) => ModernTable.render.dateTime(row.dateLeft, row.timeLeft)
@@ -141,13 +146,13 @@
                         render: (data, type, row) => {
                             const portName = row.terminal?.port?.portName ?? "";
                             const terminalName = row.terminal?.terminalName ?? "";
-                            return portName || terminalName ? `${portName} - ${terminalName}` : "";
+                            return portName || terminalName ? `${ModernTable.render.text(portName)} - ${ModernTable.render.text(terminalName)}` : "";
                         }
                     },
                     { data: "tugboat.tugboatName", defaultContent: "" },
                     {
                         data: "customer.customerName",
-                        render: (data, type, row) => row.customerId ? data : `<span class="italic text-xs opacity-60">(For Customer Assigning)</span>`
+                        render: (data, type, row) => row.customerId ? ModernTable.render.text(data) : `<span class="italic text-xs opacity-60">(For Customer Assigning)</span>`
                     },
                     { data: "vessel.vesselName", defaultContent: "" },
                     {
@@ -155,12 +160,13 @@
                         className: "text-center",
                         render: (data) => {
                             let statusClass = "";
-                            if (data === "@MsapConstants.DispatchTicketStatus.CalculationPending") return ModernTable.render.badge("Calculation pending", "ui-status ui-critical");
+                            if (data === "@MsapConstants.DispatchTicketStatus.AwaitingRate") return ModernTable.render.badge("Awaiting rate", "ui-status ui-critical");
                             if (data === "@MsapConstants.DispatchTicketStatus.ForTariff") statusClass = "ui-status ui-attention";
                             else if (data === "@MsapConstants.DispatchTicketStatus.ForApproval") statusClass = "ui-status ui-attention";
                             else if (data === "@MsapConstants.DispatchTicketStatus.Disapproved") statusClass = "ui-status ui-critical";
                             else if (data === "@MsapConstants.DispatchTicketStatus.ForBilling") statusClass = "ui-status ui-attention";
                             else if (data === "@MsapConstants.DispatchTicketStatus.Billed") statusClass = "ui-status ui-complete";
+                            else if (data === "@MsapConstants.DispatchTicketStatus.Deleted") return ModernTable.render.badge("Voided", "ui-status ui-critical");
                             return ModernTable.render.badge(data, statusClass);
                         }
                     },
@@ -178,10 +184,11 @@
                     }
                 ],
                 initComplete: function() {
+                    const activeStatus = statusFilter || this.api().column(11).search();
                     if (statusFilter) {
                         this.api().column(11).search(statusFilter).draw();
-                        updateFilterButtons(statusFilter);
                     }
+                    updateFilterButtons(activeStatus);
                 }
             }));
 
@@ -200,9 +207,10 @@
             $('.modern-btn-secondary[id^="filter"]').on('click', function() {
                 const id = $(this).attr('id');
                 let status = '';
-                if (id === 'filterCalculationPending') status = '@MsapConstants.DispatchTicketStatus.CalculationPending';
+                if (id === 'filterCalculationPending') status = '@MsapConstants.DispatchTicketStatus.AwaitingRate';
                 else if (id === 'filterForBilling') status = '@MsapConstants.DispatchTicketStatus.ForBilling';
                 else if (id === 'filterBilled') status = '@MsapConstants.DispatchTicketStatus.Billed';
+                else if (id === 'filterVoided') status = '@MsapConstants.DispatchTicketStatus.Deleted';
 
                 filterType = '';
                 table.column(11).search(status).draw();
@@ -218,11 +226,12 @@
             }
 
             function updateFilterButtons(status) {
-                $('.modern-btn-secondary').removeClass('active');
+                $('.modern-btn-secondary[id^="filter"]').removeClass('active');
                 if (!status) $('#filterAll').addClass('active');
-                else if (status === "@MsapConstants.DispatchTicketStatus.CalculationPending") $('#filterCalculationPending').addClass('active');
+                else if (status === "@MsapConstants.DispatchTicketStatus.AwaitingRate") $('#filterCalculationPending').addClass('active');
                 else if (status === "@MsapConstants.DispatchTicketStatus.ForBilling") $('#filterForBilling').addClass('active');
                 else if (status === "@MsapConstants.DispatchTicketStatus.Billed") $('#filterBilled').addClass('active');
+                else if (status === "@MsapConstants.DispatchTicketStatus.Deleted") $('#filterVoided').addClass('active');
             }
         });
 

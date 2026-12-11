@@ -26,6 +26,22 @@ namespace Checks.MSAP
     {
         public static async Task RunAsync()
         {
+            var availableRoles = (await new RoleService(null!).GetAllRolesAsync(default)).Select(role => role.Name).ToArray();
+            Check(availableRoles.Length == 2 && availableRoles.Contains(MsapRoles.Admin) && availableRoles.Contains(MsapRoles.User),
+                "Only Admin and User may be offered for assignment.");
+            Check(!MsapRoles.IsValid("SuperAdmin"), "The retired role can still be assigned.");
+            foreach (var sharedAdmin in new[] { false, true })
+            {
+                Check(MsapRoles.GetRole([new Claim(MsapRoles.ClaimType, "SuperAdmin")], sharedAdmin) == MsapRoles.Admin,
+                    "A legacy assignment did not resolve to ordinary Admin access.");
+                Check(MsapRoles.GetRole([], sharedAdmin) == (sharedAdmin ? MsapRoles.Admin : MsapRoles.User),
+                    "Default role resolution changed.");
+                Check(MsapRoles.GetRole([new Claim(MsapRoles.ClaimType, "Unknown")], sharedAdmin) == null,
+                    "An unknown role granted access.");
+                Check(MsapRoles.GetRole([new Claim(MsapRoles.ClaimType, "SuperAdmin"), new Claim(MsapRoles.ClaimType, MsapRoles.User)], sharedAdmin) == null
+                    && MsapRoles.GetRole([new Claim(MsapRoles.ClaimType, "SuperAdmin"), new Claim(MsapRoles.ClaimType, MsapRoles.Admin)], sharedAdmin) == null,
+                    "Ambiguous legacy roles granted access.");
+            }
             UserAccess? grants = new() { UserId = "access-check" };
             string? role = MsapRoles.User;
             IRoleService roles = DispatchProxy.Create<IRoleService, CollectionCheck.CheckProxy>();
@@ -34,13 +50,13 @@ namespace Checks.MSAP
             ((CollectionCheck.CheckProxy)(object)repository).Handler = (_, _) => Task.FromResult(grants);
             IUnitOfWork work = DispatchProxy.Create<IUnitOfWork, CollectionCheck.CheckProxy>();
             ((CollectionCheck.CheckProxy)(object)work).Handler = (_, _) => repository;
-            var access = new UserAccessService(work, null!, roles, NullLogger<UserAccessService>.Instance);
+            UserAccessService CreateAccess() => new(work, null!, roles, NullLogger<UserAccessService>.Instance);
             using ServiceProvider services = new ServiceCollection()
-                .AddSingleton<IAccessControlService>(new AccessControlService(null!, access)).BuildServiceProvider();
+                .AddTransient<IAccessControlService>(_ => new AccessControlService(CreateAccess())).BuildServiceProvider();
 
             async Task AssertAccessAsync(ProcedureEnum permission, bool allowed)
             {
-                Check(await access.CheckAccess("access-check", permission) == allowed, $"Unexpected grant for {role}: {permission}.");
+                Check(await CreateAccess().CheckAccess("access-check", permission) == allowed, $"Unexpected grant for {role}: {permission}.");
             }
             async Task AssertEndpointAsync(Type controller, string action, bool allowed, bool post = false)
             {
@@ -64,21 +80,46 @@ namespace Checks.MSAP
                 Check((context.Result == null) == allowed, $"Unexpected endpoint access: {controller.Name}.{action}.");
             }
 
+            (Type Controller, string Action)[] retiredActions =
+            [
+                (typeof(BillingController), "Edit"),
+                (typeof(BillingController), "GetDispatchTickets"),
+                (typeof(BillingController), "SearchPrincipals"),
+                (typeof(BillingController), "GetPrincipalsJson"),
+                (typeof(BillingController), "GetCustomerDetails"),
+                (typeof(BillingController), "CheckBillingNumber"),
+                (typeof(BillingController), "GetDispatchTicketsByCustomer"),
+                (typeof(CollectionController), "GetSelectedBillings"),
+                (typeof(CollectionController), "IsCustomerVatable"),
+                (typeof(CollectionController), "GetBankAccountDetails"),
+                (typeof(CustomerOrderSlipController), "GetTicketDetails"),
+                (typeof(CustomerOrderSlipController), "AssignTugboat"),
+                (typeof(CustomerOrderSlipController), "UnassignTugboat"),
+                (typeof(CustomerController), "GetAllCustomerIds"),
+                (typeof(AuditTrailController), "SearchCustomerOrderSlips"),
+                (typeof(DispatchTicketController), "GetDispatchTicketList")
+            ];
+            foreach ((Type controller, string action) in retiredActions)
+            {
+                Check(!controller.GetMethods(BindingFlags.Public | BindingFlags.Instance).Any(m => m.Name == action),
+                    $"Retired endpoint is still exposed: {controller.Name}.{action}.");
+            }
+
             var dashboardService = new DashboardService(null!, null!, NullLogger<DashboardService>.Instance);
             async Task<DashboardCountViewModel> DashboardAsync()
             {
                 var model = new DashboardCountViewModel();
-                await dashboardService.SetAccessAsync(model, "access-check", new AccessControlService(null!, access));
+                await dashboardService.SetAccessAsync(model, "access-check", new AccessControlService(CreateAccess()));
                 return model;
             }
             async Task AssertEntryAsync(bool expected)
             {
-                var requirement = new ClaimsAuthorizationRequirement(MsapRoles.ClaimType, [MsapRoles.User, MsapRoles.Admin, MsapRoles.SuperAdmin]);
+                var requirement = new ClaimsAuthorizationRequirement(MsapRoles.ClaimType, [MsapRoles.User, MsapRoles.Admin]);
                 var principal = new ClaimsPrincipal(new ClaimsIdentity([
                     new Claim(ClaimTypes.NameIdentifier, "access-check"), new Claim(MsapRoles.ClaimType, MsapRoles.User)], "check"));
                 var context = new AuthorizationHandlerContext([requirement], principal, null);
                 await requirement.HandleAsync(context);
-                await new MsapRoleHandler(roles, new AccessControlService(null!, access)).HandleAsync(context);
+                await new MsapRoleHandler(roles, new AccessControlService(CreateAccess())).HandleAsync(context);
                 Check(context.HasSucceeded == expected, "MSAP entry policy ignored effective grants or trusted a stale cookie.");
             }
             Check(!(await DashboardAsync()).ShowDashboard, "An unassigned User can open MSAP.");
@@ -128,15 +169,22 @@ namespace Checks.MSAP
                 && !reportDashboard.CanCreateBilling && !reportDashboard.CanApproveBilling && !reportDashboard.CanCreateSchedule,
                 "Reporting visibility granted workflow actions.");
             grants.CanViewMaritimeReport = false;
-            foreach (string adminRole in new[] { MsapRoles.Admin, MsapRoles.SuperAdmin })
+            role = MsapRoles.GetRole([new Claim(MsapRoles.ClaimType, "SuperAdmin")]);
+            foreach (var (allowedRole, expected) in new[] { (MsapRoles.Admin, true), ("SuperAdmin", false) })
             {
-                role = adminRole;
-                var adminDashboard = await DashboardAsync();
-                Check(adminDashboard.ShowDashboard && adminDashboard.CanViewDispatch && adminDashboard.CanViewFinance
-                    && adminDashboard.CanViewBanking && adminDashboard.CanManageOtherTugCharges && adminDashboard.CanConfirmOtherTugCharges,
-                    "Administrator dashboard lost supported sections.");
-                await AssertEntryAsync(true);
+                var requirement = new ClaimsAuthorizationRequirement(MsapRoles.ClaimType, [allowedRole]);
+                var legacyPrincipal = new ClaimsPrincipal(new ClaimsIdentity([
+                    new Claim(ClaimTypes.NameIdentifier, "access-check"), new Claim(MsapRoles.ClaimType, "SuperAdmin")], "check"));
+                var context = new AuthorizationHandlerContext([requirement], legacyPrincipal, null);
+                await requirement.HandleAsync(context);
+                await new MsapRoleHandler(roles, new AccessControlService(CreateAccess())).HandleAsync(context);
+                Check(context.HasSucceeded == expected, "A legacy cookie must grant only ordinary Admin access.");
             }
+            var adminDashboard = await DashboardAsync();
+            Check(adminDashboard.ShowDashboard && adminDashboard.CanViewDispatch && adminDashboard.CanViewFinance
+                && adminDashboard.CanViewBanking && adminDashboard.CanManageOtherTugCharges && adminDashboard.CanConfirmOtherTugCharges,
+                "Administrator dashboard lost supported sections.");
+            await AssertEntryAsync(true);
             Check(MsapRoles.GetRole([new Claim(MsapRoles.ClaimType, MsapRoles.User)], isSharedAdmin: true) == MsapRoles.Admin,
                 "Shared Admin was downgraded by its MSAP User assignment.");
             role = null;
@@ -169,10 +217,24 @@ namespace Checks.MSAP
             await AssertEndpointAsync(typeof(CollectionController), "Create", false, post: true);
             await AssertEndpointAsync(typeof(CollectionController), "Edit", false, post: true);
             grants.CanAccessTreasury = false;
-            grants.CanEditBilling = true;
+            grants.CanDeleteBilling = true;
+            await AssertEndpointAsync(typeof(BillingController), "Delete", true, post: true);
             await AssertEndpointAsync(typeof(BillingController), "GetBillingList", true, post: true);
-            await AssertEndpointAsync(typeof(BillingController), "Review", true);
+            await AssertEndpointAsync(typeof(BillingController), "Create", false, post: true);
             await AssertEndpointAsync(typeof(BillingController), "ReviewConfirmed", false, post: true);
+            grants.CanDeleteBilling = false;
+            await AssertEndpointAsync(typeof(BillingController), "Delete", false, post: true);
+            grants.CanReverseBilling = true;
+            await AssertAccessAsync(ProcedureEnum.AccessMsap, false);
+            await AssertAccessAsync(ProcedureEnum.ReverseBilling, true);
+            grants.CanReverseBilling = false;
+            grants.CanEditBilling = true;
+            await AssertAccessAsync(ProcedureEnum.AccessMsap, false);
+            await AssertAccessAsync(ProcedureEnum.ViewOperations, false);
+            await AssertEndpointAsync(typeof(BillingController), "GetBillingList", false, post: true);
+            await AssertEndpointAsync(typeof(BillingController), "Review", false);
+            await AssertEndpointAsync(typeof(BillingController), "SearchCustomers", false);
+            Check(!(await DashboardAsync()).ShowDashboard, "Retired billing edit access opened the dashboard.");
             grants.CanEditBilling = false;
             grants.CanApproveFinalBilling = true;
             await AssertEndpointAsync(typeof(BillingController), "ReviewConfirmed", true, post: true);
@@ -186,15 +248,21 @@ namespace Checks.MSAP
             grants.CanManageOtherTugCharges = true;
             await AssertAccessAsync(ProcedureEnum.ViewOperations, true);
             await AssertAccessAsync(ProcedureEnum.ConfirmOtherTugCharges, false);
+            grants.CanManageOtherTugCharges = false;
+            grants.CanManageMsapImport = true;
+            await AssertAccessAsync(ProcedureEnum.ManageMsapImport, true);
+            await AssertAccessAsync(ProcedureEnum.AccessMsap, true);
+            grants.CanManageMsapImport = false;
+            await AssertAccessAsync(ProcedureEnum.ManageMsapImport, false);
 
-            ProcedureEnum[] retired = [ProcedureEnum.SetTariff, ProcedureEnum.ApproveTariff, ProcedureEnum.DeleteDispatchTicket,
-                ProcedureEnum.DeleteCustomerOrderSlip, ProcedureEnum.CloseCustomerOrderSlip, ProcedureEnum.ReverseBilling,
-                ProcedureEnum.CreateDisbursement, ProcedureEnum.ManagePostedPeriod, ProcedureEnum.ViewInventoryReport, ProcedureEnum.ManageMsapImport];
+            ProcedureEnum[] retired = [ProcedureEnum.EditBilling, ProcedureEnum.SetTariff, ProcedureEnum.ApproveTariff, ProcedureEnum.DeleteDispatchTicket,
+                ProcedureEnum.DeleteCustomerOrderSlip, ProcedureEnum.CloseCustomerOrderSlip,
+                ProcedureEnum.CreateDisbursement, ProcedureEnum.ViewInventoryReport];
             foreach (PropertyInfo property in typeof(UserAccess).GetProperties().Where(p => p.PropertyType == typeof(bool)))
             {
                 property.SetValue(grants, true);
             }
-            foreach (string? currentRole in new[] { MsapRoles.User, MsapRoles.Admin, MsapRoles.SuperAdmin, null })
+            foreach (var currentRole in new[] { MsapRoles.User, MsapRoles.Admin, null })
             {
                 role = currentRole;
                 foreach (ProcedureEnum permission in retired)
@@ -219,15 +287,104 @@ namespace Checks.MSAP
             await AssertAccessAsync(ProcedureEnum.AccessTreasury, true);
             await AssertAccessAsync((ProcedureEnum)999, false);
 
-            Check(typeof(BillingController).GetMethod("Reverse") == null, "Billing reversal is still exposed.");
+            // Granular master-file permissions: each file gates only itself, the retired umbrella is gone.
+            Check(!typeof(ProcedureEnum).GetEnumNames().Contains("ManageMaritimeMasterFile"), "Umbrella master-file permission is still defined.");
+            (string flag, ProcedureEnum permission)[] masterFiles =
+            [
+                ("CanManageCustomerMasterFile", ProcedureEnum.ManageCustomerMasterFile),
+                ("CanManageServiceMasterFile", ProcedureEnum.ManageServiceMasterFile),
+                ("CanManagePortMasterFile", ProcedureEnum.ManagePortMasterFile),
+                ("CanManageTerminalMasterFile", ProcedureEnum.ManageTerminalMasterFile),
+                ("CanManageVesselMasterFile", ProcedureEnum.ManageVesselMasterFile),
+                ("CanManageTugboatMasterFile", ProcedureEnum.ManageTugboatMasterFile),
+                ("CanManageTugboatOwnerMasterFile", ProcedureEnum.ManageTugboatOwnerMasterFile),
+                ("CanManageTugMasterMasterFile", ProcedureEnum.ManageTugMasterMasterFile),
+                ("CanManagePrincipalMasterFile", ProcedureEnum.ManagePrincipalMasterFile),
+                ("CanManageBankAccountMasterFile", ProcedureEnum.ManageBankAccountMasterFile),
+            ];
+            foreach ((string flag, ProcedureEnum permission) in masterFiles)
+            {
+                role = MsapRoles.User;
+                grants = new UserAccess { UserId = "access-check" };
+                typeof(UserAccess).GetProperty(flag)!.SetValue(grants, true);
+                await AssertAccessAsync(permission, true);
+                await AssertAccessAsync(ProcedureEnum.AccessMsap, true); // any master-file flag re-opens MSAP entry
+                foreach ((string otherName, ProcedureEnum other) in masterFiles)
+                {
+                    if (other != permission)
+                    {
+                        await AssertAccessAsync(other, false);
+                    }
+                }
+            }
+
+            role = MsapRoles.Admin;
+            grants = null;
+            foreach ((string _, ProcedureEnum permission) in masterFiles)
+            {
+                await AssertAccessAsync(permission, true);
+            }
+
+            Type[] masterFileControllers =
+            [
+                typeof(CustomerController), typeof(MaritimeServiceController), typeof(PortController),
+                typeof(TerminalController), typeof(VesselController), typeof(TugboatController),
+                typeof(TugboatOwnerController), typeof(TugMasterController), typeof(PrincipalController),
+                typeof(BankAccountController), typeof(MasterFileController),
+            ];
+            foreach (Type controller in masterFileControllers)
+            {
+                Check(controller.GetCustomAttributes<RequireAccessBaseAttribute>().Any(),
+                    $"Missing granular access guard: {controller.Name}.");
+            }
+
+            Check(typeof(BillingController).GetMethod("Reverse") == null && typeof(BillingService).GetMethod("ReverseBillingAsync") == null,
+                "Billing reversal is still exposed.");
             foreach (string name in new[] { "SetTariff", "EditTariff", "ApproveTariff", "DisapproveTariff", "BatchApproveTariff", "BatchSetTariff", "Delete", "Restore", "ChangeStatus", "DeleteImage", "DeleteVideo" })
             {
                 Check(typeof(DispatchTicketController).GetMethods().All(m => m.Name != name), $"Retired action still exposed: {name}.");
             }
-            Check(typeof(MsapImportController).GetCustomAttribute<AuthorizeAttribute>()?.Policy == MsapRoles.AdminPolicy,
-                "Master-file import must remain Admin-only.");
+            Check(typeof(MsapImportController).GetCustomAttribute<AuthorizeAttribute>()?.Policy == MsapRoles.AccessPolicy
+                && typeof(MsapImportController).GetCustomAttributes<RequireAccessAttribute>().Any(),
+                "Master-file import must enforce MsapRoles.AccessPolicy and RequireAccess(ManageMsapImport).");
+            Check(typeof(AuditTrailController).GetCustomAttribute<AuthorizeAttribute>()?.Policy == MsapRoles.AdminPolicy,
+                "MSAP audit history and COS timelines must be Admin-only.");
+            var auditController = new AuditTrailController(null!, null!, NullLogger<AuditTrailController>.Instance);
+            Check(await auditController.GetTimeline(0, default) is BadRequestObjectResult
+                && await auditController.GetTimeline(-1, default) is BadRequestObjectResult,
+                "Invalid COS IDs must be rejected before requesting workflow history.");
+            auditController.ModelState.AddModelError("id", "Invalid ID");
+            Check(await auditController.GetTimeline(1, default) is BadRequestObjectResult,
+                "Invalid timeline model binding must be rejected.");
             Check(typeof(MsapImportController).GetMethods().All(method => method.Name != "Reset"), "Legacy import reset is still exposed.");
-            Check(typeof(IBSWeb.Areas.MSAPSuperAdmin.Controllers.DataController).GetCustomAttribute<NonControllerAttribute>() != null, "Raw financial editing is still exposed.");
+            Check(!typeof(DispatchTicketController).Assembly.GetTypes().Any(type => type.Namespace?.StartsWith("IBSWeb.Areas.MSAPSuperAdmin", StringComparison.Ordinal) == true),
+                "Retired SuperAdmin controllers must not be exposed.");
+            foreach (var name in new[] { "SaveTariffAsync", "ApproveTariffAsync", "RevokeTariffApprovalAsync", "DisapproveTariffAsync", "BatchApproveTariffAsync", "BatchSetTariffAsync", "DeleteImageAsync", "DeleteVideoAsync", "CheckForTariffRateAsync", "GetCustomerSelectListAsync" })
+            {
+                Check(typeof(DispatchTicketService).GetMethods().All(method => method.Name != name),
+                    $"Retired dispatch service method still exists: {name}.");
+            }
+            Type[] deletionControllerTypes =
+            [
+                typeof(MaritimeServiceController), typeof(TugMasterController), typeof(VesselController), typeof(TerminalController),
+                typeof(TugboatController), typeof(PrincipalController), typeof(TugboatOwnerController), typeof(PortController)
+            ];
+            foreach (var controller in deletionControllerTypes)
+            {
+                var delete = controller.GetMethod("Delete");
+                Check(delete?.GetCustomAttribute<HttpPostAttribute>() != null && delete.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>() != null,
+                    $"{controller.Name}.Delete must require POST and antiforgery validation.");
+            }
+            IPortService portService = DispatchProxy.Create<IPortService, CollectionCheck.CheckProxy>();
+            ((CollectionCheck.CheckProxy)(object)portService).Handler = (method, _) => throw new InvalidOperationException($"Invalid Port request reached {method.Name}.");
+            var invalidPortCreate = new PortController(portService, null!);
+            invalidPortCreate.ModelState.AddModelError(nameof(PortViewModel.PortNumber), "Invalid code.");
+            Check(await invalidPortCreate.Create(new PortViewModel(), default) is ViewResult,
+                "Invalid Port creates must return the form without calling the service.");
+            var invalidPortEdit = new PortController(portService, null!);
+            invalidPortEdit.ModelState.AddModelError(nameof(PortViewModel.PortNumber), "Invalid code.");
+            Check(await invalidPortEdit.Edit(new PortViewModel(), default) is ViewResult,
+                "Invalid Port edits must return the form without calling the service.");
             MethodInfo discard = typeof(BillingController).GetMethod("Delete")!;
             Check(discard.GetCustomAttribute<HttpPostAttribute>() != null && discard.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>() != null,
                 "Discarding a preparation must require POST and antiforgery validation.");

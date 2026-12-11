@@ -31,6 +31,18 @@ namespace IBS.Services.MSAP
             IEnumerable<Collection> collections = collectionIds.Count == 0 ? []
                 : await unitOfWork.Collection.GetAllAsync(c => collectionIds.Contains(c.MsapCollectionId), ct);
             var progress = Calculate(job, schedule, tickets, billings, collections);
+            if (job != null && !progress.IsCancelled && !progress.IsInvalidated)
+            {
+                List<DispatchTicket> otherTugTickets = await unitOfWork.DispatchTicket.GetOtherTugChargeTicketsAsync(job.CustomerOrderSlipId, ct);
+                progress.OtherTugTicketCount = otherTugTickets.Count;
+                progress.MissingOtherTugTicketCount = otherTugTickets.Count(t => t.OtherTugChargeLine == null);
+                progress.MissingOtherTugTicketId = otherTugTickets.FirstOrDefault(t => t.OtherTugChargeLine == null)?.DispatchTicketId;
+                List<OtherTugCharge> drafts = otherTugTickets.Where(t => t.OtherTugChargeLine?.Charge.ConfirmedAt == null && t.OtherTugChargeLine != null)
+                    .Select(t => t.OtherTugChargeLine!.Charge).DistinctBy(c => c.OtherTugChargeId).OrderBy(c => c.OtherTugChargeId).ToList();
+                progress.OtherTugChargeReviewCount = drafts.Count;
+                progress.OtherTugChargeReviewId = drafts.FirstOrDefault()?.OtherTugChargeId;
+                progress.ConfirmedOtherTugTicketCount = otherTugTickets.Count(t => t.OtherTugChargeLine?.Charge.ConfirmedAt != null);
+            }
             if (schedule != null)
             {
                 foreach (var ticket in tickets.Where(t => t.Status == MsapConstants.DispatchTicketStatus.ForBilling && !t.BillingId.HasValue && billings.Count == 0))
@@ -62,14 +74,15 @@ namespace IBS.Services.MSAP
                     {
                         continue;
                     }
+                    var vesselType = ticket.Vessel?.VesselType ?? schedule.Vessel?.VesselType ?? schedule.VesselType;
                     var rate = ticket.DateLeft.HasValue
-                        ? await unitOfWork.TariffTable.GetApplicableRateAsync(ticket.CustomerId, ticket.TerminalId, ticket.ServiceId, ticket.DateLeft.Value, ct)
+                        ? await unitOfWork.TariffTable.GetApplicableRateAsync(ticket.CustomerId, ticket.TerminalId, ticket.ServiceId, ticket.DateLeft.Value, ct, vesselType)
                         : null;
                     var bafRate = ticket.DateLeft.HasValue
                         ? await unitOfWork.BafTable.GetApplicableRateAsync(ticket.CustomerId, ticket.TerminalId, ticket.ServiceId, ticket.DateLeft.Value, ct)
                         : null;
                     var reason = ScheduledTicketCharges.GetBlocker(ticket, schedule, entry, rate, bafRate)
-                        ?? "Rates and terms are available. Recalculate charges to complete this ticket.";
+                        ?? "Rates and terms are available; charges are pending refresh.";
                     progress.CalculationBlockers[ticket.DispatchTicketId] = $"{entry.Tugboat.TugboatName} / {entry.Service.ServiceName} ({ticket.DispatchNumber}): {reason}";
                 }
             }
@@ -143,15 +156,21 @@ namespace IBS.Services.MSAP
 
         public static JobProgressViewModel Calculate(CustomerOrderSlip? job, VesselSchedule? schedule, IEnumerable<DispatchTicket> tickets, IEnumerable<Billing> billings, IEnumerable<Collection>? collections = null)
         {
+            List<DispatchTicket> allTickets = tickets.OrderBy(t => t.DispatchTicketId).ToList();
+            List<DispatchTicket> active = allTickets.Where(t => t.Status != MsapConstants.DispatchTicketStatus.Deleted).ToList();
+            bool IsEntryVoided(VesselScheduleServiceEntry entry) =>
+                !entry.CancelledAt.HasValue
+                && active.All(t => t.VesselScheduleServiceEntryId != entry.VesselScheduleServiceEntryId)
+                && allTickets.Any(t => t.VesselScheduleServiceEntryId == entry.VesselScheduleServiceEntryId && t.Status == MsapConstants.DispatchTicketStatus.Deleted);
+
             var result = new JobProgressViewModel
             {
                 HasSchedule = schedule != null,
                 VesselScheduleId = schedule?.VesselScheduleId,
                 CustomerOrderSlipId = job?.CustomerOrderSlipId,
                 CustomerOrderSlipNumber = job?.CustomerOrderSlipNumber,
-                ExpectedTicketCount = schedule?.ServiceEntries.Count(e => !e.CancelledAt.HasValue) ?? 0
+                ExpectedTicketCount = schedule?.ServiceEntries.Count(e => !e.CancelledAt.HasValue && !IsEntryVoided(e)) ?? 0
             };
-            List<DispatchTicket> active = tickets.Where(t => t.Status != MsapConstants.DispatchTicketStatus.Deleted).OrderBy(t => t.DispatchTicketId).ToList();
             List<Billing> bills = billings.OrderBy(b => b.MsapBillingId).ToList();
             result.RecordedTicketCount = active.Count;
             result.LinkedBillings = bills;
@@ -197,9 +216,12 @@ namespace IBS.Services.MSAP
             if (schedule != null && (schedule.ApprovedRevision != schedule.Revision || schedule.Status == MsapConstants.VesselScheduleStatus.Tentative))
             {
                 result.Stage = 1;
-                result.Guidance = "Actual service tickets may be recorded while approval is pending. Billing remains blocked until the current schedule is approved.";
-                SetAction(result, schedule.ApprovedRevision.HasValue ? "Review and Reapprove" : "Review and Approve", "VesselSchedule", "Details", schedule.VesselScheduleId,
-                    ProcedureEnum.ApproveSchedule, "schedule approval");
+                var isReapproval = schedule.ApprovedRevision.HasValue;
+                result.Guidance = isReapproval
+                    ? "This schedule was revised and requires commercial re-approval before ticket recording or charge calculation."
+                    : "Actual service tickets may be recorded while approval is pending. Billing remains blocked until the current schedule is approved.";
+                SetAction(result, isReapproval ? "Review and Reapprove" : "Review and Approve", "VesselSchedule", "Details", schedule.VesselScheduleId,
+                    ProcedureEnum.ApproveSchedule, isReapproval ? "schedule re-approval" : "schedule approval");
                 return result;
             }
             List<DispatchTicket> unknown = active.Where(t => !MsapConstants.DispatchTicketStatus.All.Contains(t.Status)).ToList();
@@ -207,7 +229,10 @@ namespace IBS.Services.MSAP
             if (unknown.Count > 0 || missingBills.Count > 0
                 || job.Status is not (MsapConstants.CustomerOrderSlipStatus.Open or MsapConstants.CustomerOrderSlipStatus.Closed)
                 || (job.Status == MsapConstants.CustomerOrderSlipStatus.Closed && active.Any(t => t.Status != MsapConstants.DispatchTicketStatus.Billed))
-                || bills.Any(b => b.Status is not (MsapConstants.BillingStatus.ForPosting or MsapConstants.BillingStatus.ForCollection or MsapConstants.BillingStatus.Collected)
+                || bills.Any(b => b.Status is not (MsapConstants.BillingStatus.ForPosting
+                or MsapConstants.BillingStatus.Reviewed
+                or MsapConstants.BillingStatus.ForCollection
+                or MsapConstants.BillingStatus.Collected)
                     || (b.Status == MsapConstants.BillingStatus.Collected && b.Balance > 0)))
             {
                 result.Stage = 2;
@@ -217,7 +242,7 @@ namespace IBS.Services.MSAP
                 result.Guidance = "Linked records have an unresolved status or billing reference. Ask an authorized user to review them before proceeding.";
                 return result;
             }
-            if (schedule?.ServiceEntries.Where(entry => !entry.CancelledAt.HasValue).Any(entry => active.Count(t => t.VesselScheduleServiceEntryId == entry.VesselScheduleServiceEntryId
+            if (schedule?.ServiceEntries.Where(entry => !entry.CancelledAt.HasValue && !IsEntryVoided(entry)).Any(entry => active.Count(t => t.VesselScheduleServiceEntryId == entry.VesselScheduleServiceEntryId
                 && t.TugBoatId == entry.TugboatId && t.ServiceId == entry.ServiceId) != 1) == true)
             {
                 result.Stage = 2;
@@ -238,7 +263,7 @@ namespace IBS.Services.MSAP
                     {
                         result.Stopped = true;
                         result.Billings = bills;
-                        result.Guidance += " Resolve linked billing through its existing correction or reversal controls before editing service details.";
+                        result.Guidance += " Only unapproved billing preparations can be discarded. Approved bills and their service details must be retained.";
                     }
                     else
                     {
@@ -261,7 +286,7 @@ namespace IBS.Services.MSAP
             {
                 result.Stage = 2;
                 result.Stopped = true;
-                result.Guidance = "Recorded service tickets still need charge calculation. Review the affected tickets and their calculation details before billing.";
+                result.Guidance = "Recorded service tickets are awaiting an approved rate. Approve the applicable rate or schedule terms before billing.";
                 return result;
             }
             if (active.Any(t => t.Status is MsapConstants.DispatchTicketStatus.ForTariff or MsapConstants.DispatchTicketStatus.Disapproved or MsapConstants.DispatchTicketStatus.ForApproval))
@@ -280,13 +305,34 @@ namespace IBS.Services.MSAP
                 SetAction(result, "Create Billing", "Billing", "Create", null, ProcedureEnum.CreateBilling, "billing preparation");
                 return result;
             }
+            List<Billing> returned = bills.Where(b => b.Status == MsapConstants.BillingStatus.ForPosting
+                && (b.RejectedAt.HasValue || b.UnpostedDate.HasValue)).ToList();
+            if (returned.Count > 0)
+            {
+                result.Stage = PostingStage;
+                result.Billings = returned;
+                result.Guidance = string.IsNullOrWhiteSpace(returned[0].RejectionReason)
+                    ? $"{returned.Count} billing(s) returned for revision. Adjust billing and resubmit for review."
+                    : $"{returned.Count} billing(s) returned for revision: {returned[0].RejectionReason}";
+                SetAction(result, "Adjust billing", "Billing", "Adjust", returned[0].MsapBillingId, ProcedureEnum.CreateBilling, "billing adjustment");
+                return result;
+            }
             List<Billing> posting = bills.Where(b => b.Status == MsapConstants.BillingStatus.ForPosting).ToList();
             if (posting.Count > 0)
             {
                 result.Stage = PostingStage;
                 result.Billings = posting;
-                result.Guidance = $"{posting.Count} billing(s) await final approval.";
-                SetAction(result, "Review final bill", "Billing", "Review", posting[0].MsapBillingId, ProcedureEnum.ApproveFinalBilling, "final bill approval");
+                result.Guidance = $"{posting.Count} billing(s) await commercial review.";
+                SetAction(result, "Review bill", "Billing", "Review", posting[0].MsapBillingId, ProcedureEnum.ReviewBilling, "commercial bill review");
+                return result;
+            }
+            List<Billing> reviewed = bills.Where(b => b.Status == MsapConstants.BillingStatus.Reviewed).ToList();
+            if (reviewed.Count > 0)
+            {
+                result.Stage = PostingStage;
+                result.Billings = reviewed;
+                result.Guidance = $"{reviewed.Count} billing(s) await final approval.";
+                SetAction(result, "Approve final bill", "Billing", "Review", reviewed[0].MsapBillingId, ProcedureEnum.ApproveFinalBilling, "final bill approval");
                 return result;
             }
             if (bills.Count == 0 || active.Any(t => t.Status != MsapConstants.DispatchTicketStatus.Billed || !t.BillingId.HasValue))

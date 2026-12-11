@@ -50,9 +50,22 @@ namespace Checks.MSAP
             var splitReview = JobProgressCalculator.Calculate(job, null, [first, second], [bill, split]);
             Check(splitReview.Stage == 6 && splitReview.ActionName == "Review" && splitReview.TargetId == split.MsapBillingId,
                 "Pending split bills must link directly to the selected billing review page.");
-            Check(splitReview.Permission == IBS.Models.MSAP.Enums.ProcedureEnum.ApproveFinalBilling
+            Check(splitReview.Permission == IBS.Models.MSAP.Enums.ProcedureEnum.ReviewBilling
                 && splitReview.LinkedBillings.Count == 2 && splitReview.RecordedTicketCount == 2,
-                "Progress must preserve both split bills and require final-approval access.");
+                "Progress must preserve both split bills and require commercial-review access.");
+            split.Status = MsapConstants.BillingStatus.Reviewed;
+            var splitFinalReview = JobProgressCalculator.Calculate(job, null, [first, second], [bill, split]);
+            Check(splitFinalReview.Stage == 6 && splitFinalReview.Permission == IBS.Models.MSAP.Enums.ProcedureEnum.ApproveFinalBilling,
+                "Reviewed split bills must require final-approval access.");
+            split.Status = MsapConstants.BillingStatus.ForPosting;
+            split.RejectedAt = DateTime.UtcNow;
+            split.RejectionReason = "Check discount";
+            var splitRejected = JobProgressCalculator.Calculate(job, null, [first, second], [bill, split]);
+            Check(splitRejected.Stage == 6 && splitRejected.ActionName == "Adjust"
+                && splitRejected.Permission == IBS.Models.MSAP.Enums.ProcedureEnum.CreateBilling,
+                "Rejected bills must direct the encoder to Adjust billing.");
+            split.RejectedAt = null;
+            split.RejectionReason = null;
             split.Status = "For Collection";
             job.Status = MsapConstants.CustomerOrderSlipStatus.Closed;
             schedule.Status = MsapConstants.VesselScheduleStatus.Completed;
@@ -93,7 +106,7 @@ namespace Checks.MSAP
             first.Status = second.Status = "For Billing";
             job.Status = MsapConstants.CustomerOrderSlipStatus.Open;
             Check(JobProgressCalculator.Calculate(job, schedule, [first, second], [bill, split]).Stage == 6
-                && schedule.Status == MsapConstants.VesselScheduleStatus.Completed, "Reversal must return progress to Posting without reopening vessel service.");
+                && schedule.Status == MsapConstants.VesselScheduleStatus.Completed, "Draft billing must remain at final review without reopening vessel service.");
             Check(JobProgressCalculator.Calculate(job, null, [deleted], [bill]).Stage == 6, "Terminal tickets must not block existing billing progression.");
             first.Status = "Unknown";
             Check(JobProgressCalculator.Calculate(job, null, [first], []).Stopped, "Unknown statuses must block progression.");
@@ -116,7 +129,7 @@ namespace Checks.MSAP
             printGate.ApprovedRevision = 1;
             printGate.Revision = 2;
             Check(!BillingService.CanPrint(printGate), "A stale approved revision must not be printable.");
-            Console.WriteLine("PASS: Job Progress covers planning, mixed tickets, deleted tickets, actual times, rejection, approval, billing, split posting, partial collection, deposit, clearing, returned checks, multiple receipts, reversal and cancellation.");
+            Console.WriteLine("PASS: Job Progress covers planning, mixed tickets, deleted tickets, actual times, rejection, approval, billing, split posting, partial collection, deposit, clearing, returned checks, multiple receipts, draft review and cancellation.");
         }
 
         private static DispatchTicket Ticket(int id, string status)

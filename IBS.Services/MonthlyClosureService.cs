@@ -1,8 +1,10 @@
 using IBS.DataAccess.Data;
 using IBS.DataAccess.Repository.IRepository;
 using IBS.Models.Enums;
+using IBS.Models.Filpride.AccountsPayable;
 using IBS.Models.Filpride.Books;
 using IBS.Models.Filpride;
+using IBS.Utility;
 using IBS.Utility.Helpers;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -24,17 +26,25 @@ namespace IBS.Services
 
         private readonly IUnitOfWork _unitOfWork;
 
+        private readonly TugboatWorkspace _workspace;
+
         public MonthlyClosureService(ApplicationDbContext dbContext,
             ILogger<MonthlyClosureService> logger,
-            IUnitOfWork unitOfWork)
+            IUnitOfWork unitOfWork, TugboatWorkspace workspace)
         {
             _dbContext = dbContext;
             _logger = logger;
             _unitOfWork = unitOfWork;
+            _workspace = workspace;
         }
 
         public async Task CloseAsync(DateOnly monthDate, string user, CancellationToken cancellationToken = default)
         {
+            if (_workspace.TugboatId.HasValue)
+            {
+                throw new InvalidOperationException("Close MMSI periods from the consolidated workspace.");
+            }
+
             await using var transaction = await _dbContext.Database.BeginTransactionAsync(cancellationToken);
             try
             {
@@ -64,6 +74,28 @@ namespace IBS.Services
                 //await AutoReversalForCvWithoutDcrDate(monthDate, cancellationToken);
                 await ComputeNibit(monthDate, cancellationToken);
                 await RecordGlPeriodBalance(monthDate, cancellationToken);
+
+                List<int> tugboatIds = await _dbContext.FilprideGeneralLedgerBooks
+                    .Where(x => x.WorkspaceTugboatId.HasValue)
+                    .Select(x => x.WorkspaceTugboatId!.Value).Distinct().ToListAsync(cancellationToken);
+                try
+                {
+                    foreach (int tugboatId in tugboatIds)
+                    {
+                        _workspace.Select(tugboatId, $"Tugboat {tugboatId}");
+                        await ComputeNibit(monthDate, cancellationToken);
+                        await RecordGlPeriodBalance(monthDate, cancellationToken);
+                    }
+                }
+                finally
+                {
+                    _workspace.Select(null, "MMSI / All tugboats");
+                }
+
+                var periodStart = new DateOnly(monthDate.Year, monthDate.Month, 1);
+                var nextPeriod = periodStart.AddMonths(1);
+                await ProcessAmortization(nextPeriod, cancellationToken);
+                await ReverseTheJvEntries(periodStart, cancellationToken);
 
                 await _dbContext.SaveChangesAsync(cancellationToken);
 
@@ -152,6 +184,7 @@ namespace IBS.Services
 
                         ledgers.Add(new FilprideGeneralLedgerBook
                         {
+                            WorkspaceTugboatId = cv.WorkspaceTugboatId,
                             Date = endOfPreviousMonth,
                             Reference = cv.CheckVoucherHeaderNo!,
                             Description = cv.Particulars!,
@@ -170,6 +203,7 @@ namespace IBS.Services
 
                         ledgers.Add(new FilprideGeneralLedgerBook
                         {
+                            WorkspaceTugboatId = cv.WorkspaceTugboatId,
                             Date = periodMonth,
                             Reference = cv.CheckVoucherHeaderNo!,
                             Description = cv.Particulars!,
@@ -227,7 +261,7 @@ namespace IBS.Services
                 }
 
                 var generalLedgers = await _dbContext.FilprideGeneralLedgerBooks
-                    .IgnoreQueryFilters()
+                    .IgnoreQueryFilters(["MasterVisibility", "BalanceValidity"])
                     .Include(gl => gl.Account)
                     .ThenInclude(filprideChartOfAccount => filprideChartOfAccount.ParentAccount) // Level 4
                     .Where(gl =>
@@ -278,6 +312,7 @@ namespace IBS.Services
 
                 var nibitForThePeriod = new FilprideMonthlyNibit
                 {
+                    WorkspaceTugboatId = _workspace.TugboatId,
                     Month = periodMonth.Month,
                     Year = periodMonth.Year,
                     NetIncome = nibit,
@@ -319,7 +354,7 @@ namespace IBS.Services
 
                 // Get all accounts from COA for the period
                 var allAccounts = await _dbContext.FilprideChartOfAccounts
-                    .IgnoreQueryFilters()
+                    .IgnoreQueryFilters(["MasterVisibility", "BalanceValidity"])
                     .OrderBy(x => x.AccountNumber)
                     .ToListAsync(cancellationToken);
 
@@ -330,7 +365,7 @@ namespace IBS.Services
                 }
 
                 var glEntries = await _dbContext.FilprideGeneralLedgerBooks
-                    .IgnoreQueryFilters()
+                    .IgnoreQueryFilters(["MasterVisibility", "BalanceValidity"])
                     .Include(x => x.Account)
                     .Where(x =>
 
@@ -375,7 +410,7 @@ namespace IBS.Services
 
                 // Get beginning balances for all accounts
                 var beginningBalancesDict = await _dbContext.FilprideGlPeriodBalances
-                    .IgnoreQueryFilters()
+                    .IgnoreQueryFilters(["MasterVisibility", "BalanceValidity"])
                     .Where(x => x.IsValid && accountIds.Contains(x.AccountId) && x.PeriodEndDate < periodEnd)
                     .GroupBy(x => x.AccountId)
                     .Select(g => new
@@ -407,6 +442,7 @@ namespace IBS.Services
 
                     glBalances.Add(new FilprideGLPeriodBalance
                     {
+                        WorkspaceTugboatId = _workspace.TugboatId,
                         AccountId = account.AccountId,
                         PeriodStartDate = periodMonth,
                         PeriodEndDate = periodEnd,
@@ -426,7 +462,7 @@ namespace IBS.Services
                 if (glGroupedBySubAccount.Any())
                 {
                     var subAccountBeginningBalances = await _dbContext.FilprideGlSubAccountBalances
-                        .IgnoreQueryFilters()
+                        .IgnoreQueryFilters(["MasterVisibility", "BalanceValidity"])
                         .Where(x => x.IsValid && accountIds.Contains(x.AccountId) && x.PeriodEndDate < periodEnd)
                         .ToListAsync(cancellationToken);
 
@@ -460,6 +496,7 @@ namespace IBS.Services
 
                         subAccountBalances.Add(new FilprideGLSubAccountBalance
                         {
+                            WorkspaceTugboatId = _workspace.TugboatId,
                             AccountId = subAccount.AccountId,
                             SubAccountType = subAccount.SubAccountType.Value,
                             SubAccountId = subAccount.SubAccountId.Value,
@@ -502,14 +539,195 @@ namespace IBS.Services
             }
         }
 
+        private async Task ProcessAmortization(DateOnly nextPeriod, CancellationToken cancellationToken)
+        {
+            try
+            {
+                var amortizationSetting = await _dbContext.JvAmortizationSettings
+                    .Include(x => x.JvHeader)
+                        .ThenInclude(x => x.Details)
+                    .Where(x =>
+                        (x.NextRunDate == null || x.NextRunDate <= nextPeriod) &&
+                        x.IsActive &&
+                        x.JvHeader.PostedBy != null &&
+                        x.JvHeader.Date < nextPeriod)
+                    .ToListAsync(cancellationToken);
+
+                if (amortizationSetting.Count == 0)
+                {
+                    return;
+                }
+
+                var newJournalVouchers = new List<FilprideJournalVoucherHeader>();
+
+                var groupedAmortizations = amortizationSetting
+                    .GroupBy(a => a.JvHeader.Type)
+                    .ToList();
+
+                foreach (var group in groupedAmortizations)
+                {
+                    var baseCode = await _unitOfWork.FilprideJournalVoucher
+                        .GenerateCodeAsync(group.Key, cancellationToken);
+
+                    var offset = 0;
+                    foreach (var amortization in group)
+                    {
+                        var sourceJv = amortization.JvHeader;
+
+                        if (sourceJv?.Details == null || sourceJv.Details.Count == 0)
+                        {
+                            throw new InvalidOperationException(
+                                $"The source journal voucher for amortization with ID {amortization.JvId} is missing or has no details.");
+                        }
+
+                        var generatedCode = IncrementCode(baseCode, offset++);
+
+                        var newHeader = new FilprideJournalVoucherHeader
+                        {
+                            WorkspaceTugboatId = sourceJv.WorkspaceTugboatId,
+                            Type = sourceJv.Type,
+                            JournalVoucherHeaderNo = generatedCode,
+                            Date = nextPeriod,
+                            References = sourceJv.References,
+                            CVId = sourceJv.CVId,
+                            Particulars = sourceJv.Particulars,
+                            CRNo = sourceJv.CRNo,
+                            JVReason = sourceJv.JVReason,
+                            CreatedBy = "SYSTEM GENERATED",
+                            JvType = nameof(JvType.Amortization),
+                            Status = nameof(JvStatus.Pending),
+                            Details = sourceJv.Details.Select(detail => new FilprideJournalVoucherDetail
+                            {
+                                AccountNo = detail.AccountNo,
+                                AccountName = detail.AccountName,
+                                TransactionNo = detail.TransactionNo,
+                                Debit = detail.Debit,
+                                Credit = detail.Credit,
+                                SubAccountType = detail.SubAccountType,
+                                SubAccountId = detail.SubAccountId,
+                                SubAccountName = detail.SubAccountName
+                            }).ToList()
+                        };
+
+                        newJournalVouchers.Add(newHeader);
+                        amortization.LastRunDate = nextPeriod;
+                        if (amortization.OccurrenceRemaining > 0)
+                        {
+                            amortization.OccurrenceRemaining--;
+                        }
+                        amortization.IsActive = amortization.OccurrenceRemaining > 0;
+                        amortization.NextRunDate = amortization.IsActive ? nextPeriod.AddMonths(1) : null;
+                    }
+                }
+
+                await _dbContext.FilprideJournalVoucherHeaders.AddRangeAsync(newJournalVouchers, cancellationToken);
+                await _dbContext.SaveChangesAsync(cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error while processing amortization for {Date}", nextPeriod);
+                throw;
+            }
+        }
+
+        private static string IncrementCode(string baseCode, int offset)
+        {
+            if (baseCode.StartsWith("JVU"))
+            {
+                var numericPart = baseCode.Substring(3);
+                var incremented = long.Parse(numericPart) + offset;
+                return "JVU" + incremented.ToString("D9");
+            }
+            else
+            {
+                var numericPart = baseCode.Substring(2);
+                var incremented = long.Parse(numericPart) + offset;
+                return "JV" + incremented.ToString("D10");
+            }
+        }
+
+        private async Task ReverseTheJvEntries(DateOnly periodStart, CancellationToken cancellationToken)
+        {
+            var nextPeriod = periodStart.AddMonths(1);
+            var currentDateTime = DateTimeHelper.GetCurrentPhilippineTime();
+            var journalVouchers = await _dbContext.FilprideJournalVoucherHeaders
+                .Include(x => x.Details)
+                .Include(x => x.CheckVoucherHeader)
+                .Where(x => x.PostedBy != null && x.AutoReverseNextMonth
+                            && x.Date >= periodStart && x.Date < nextPeriod)
+                .ToListAsync(cancellationToken)
+                ?? throw new InvalidOperationException("Journal voucher auto reverse next month not found.");
+
+            var accountTitlesDto = await _unitOfWork.FilprideJournalVoucher.GetListOfAccountTitleDto(cancellationToken);
+            var ledgers = new List<FilprideGeneralLedgerBook>();
+
+            foreach (var journalVoucherHeader in journalVouchers)
+            {
+                var reversalEntryStart = ledgers.Count;
+                var postedDate = new DateOnly(journalVoucherHeader.Date.Year, journalVoucherHeader.Date.Month, 1)
+                    .AddMonths(1);
+                foreach (var detail in journalVoucherHeader.Details!)
+                {
+                    var account = accountTitlesDto.Find(c => c.AccountNumber == detail.AccountNo)
+                                  ?? throw new ArgumentException($"Account title '{detail.AccountNo}' not found.");
+
+                    ledgers.Add(
+                        new FilprideGeneralLedgerBook
+                        {
+                            WorkspaceTugboatId = journalVoucherHeader.WorkspaceTugboatId,
+                            Date = postedDate,
+                            Reference = journalVoucherHeader.JournalVoucherHeaderNo!,
+                            Description = $"Reversal of {journalVoucherHeader.Particulars}",
+                            AccountId = account.AccountId,
+                            AccountNo = account.AccountNumber,
+                            AccountTitle = account.AccountName,
+                            Debit = detail.Credit,
+                            Credit = detail.Debit,
+                            CreatedBy = journalVoucherHeader.CreatedBy!,
+                            CreatedDate = currentDateTime,
+                            SubAccountType = detail.SubAccountType,
+                            SubAccountId = detail.SubAccountId,
+                            SubAccountName = detail.SubAccountName,
+                            ModuleType = nameof(ModuleType.Journal)
+                        }
+                    );
+                }
+
+                if (journalVoucherHeader.CheckVoucherHeader?.SupplierId != null)
+                {
+                    ledgers
+                        .Skip(reversalEntryStart)
+                        .SetCounterparty(
+                            CounterpartyType.Supplier,
+                            journalVoucherHeader.CheckVoucherHeader.SupplierId,
+                            journalVoucherHeader.CheckVoucherHeader.SupplierName
+                                ?? journalVoucherHeader.CheckVoucherHeader.Payee);
+                }
+
+                if (!_unitOfWork.FilprideJournalVoucher.IsJournalEntriesBalanced(ledgers))
+                {
+                    throw new ArgumentException("Debit and Credit is not equal, check your entries.");
+                }
+
+                journalVoucherHeader.AutoReverseNextMonth = false;
+            }
+            await _dbContext.FilprideGeneralLedgerBooks.AddRangeAsync(ledgers, cancellationToken);
+            await _dbContext.SaveChangesAsync(cancellationToken);
+        }
+
         public async Task OpenAsync(DateOnly monthDate, string user, CancellationToken cancellationToken = default)
         {
+            if (_workspace.TugboatId.HasValue)
+            {
+                throw new InvalidOperationException("Reopen MMSI periods from the consolidated workspace.");
+            }
+
             await using var transaction = await _dbContext.Database.BeginTransactionAsync(cancellationToken);
 
             try
             {
                 await _dbContext.FilprideMonthlyNibits
-                    .IgnoreQueryFilters()
+                    .IgnoreQueryFilters(["MasterVisibility", "BalanceValidity", "BalanceWorkspace"])
                      .Where(n =>
                         n.IsValid &&
                          (n.Year > monthDate.Year ||
@@ -518,7 +736,7 @@ namespace IBS.Services
                          e.SetProperty(d => d.IsValid, false), cancellationToken);
 
                 await _dbContext.FilprideGlSubAccountBalances
-                    .IgnoreQueryFilters()
+                    .IgnoreQueryFilters(["MasterVisibility", "BalanceValidity", "BalanceWorkspace"])
                     .Where(s =>
                         s.IsValid &&
                         s.PeriodStartDate >= monthDate)
@@ -526,7 +744,7 @@ namespace IBS.Services
                         e.SetProperty(d => d.IsValid, false), cancellationToken);
 
                 await _dbContext.FilprideGlPeriodBalances
-                    .IgnoreQueryFilters()
+                    .IgnoreQueryFilters(["MasterVisibility", "BalanceValidity", "BalanceWorkspace"])
                     .Where(s =>
                         s.IsValid &&
                         s.PeriodStartDate >= monthDate)

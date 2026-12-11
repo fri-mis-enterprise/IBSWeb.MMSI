@@ -10,8 +10,6 @@ namespace IBS.DataAccess.MSAP.Repository
         private readonly MsapDbContext _db;
         internal DbSet<T> dbSet;
 
-        private const decimal VatRate = 0.12m;
-
         public Repository(MsapDbContext db)
         {
             _db = db;
@@ -27,6 +25,28 @@ namespace IBS.DataAccess.MSAP.Repository
             }
 
             return await query.ToListAsync(cancellationToken);
+        }
+
+        public virtual IQueryable<T> GetAllQuery(Expression<Func<T, bool>>? filter = null)
+        {
+            var query = dbSet.AsNoTracking();
+            if (filter != null)
+            {
+                query = query.Where(filter);
+            }
+
+            return query;
+        }
+
+        public virtual async Task<int> CountAsync(Expression<Func<T, bool>>? filter = null, CancellationToken cancellationToken = default)
+        {
+            var query = dbSet.AsNoTracking();
+            if (filter != null)
+            {
+                query = query.Where(filter);
+            }
+
+            return await query.CountAsync(cancellationToken);
         }
 
         public virtual async Task<(IEnumerable<T> Data, int Total)> GetPagedAsync(
@@ -71,31 +91,6 @@ namespace IBS.DataAccess.MSAP.Repository
         public async Task RemoveAsync(T entity, CancellationToken cancellationToken = default)
         {
             dbSet.Remove(entity);
-        }
-
-        public decimal ComputeNetOfVat(decimal grossAmount)
-        {
-            if (grossAmount == 0)
-            {
-                return grossAmount;
-            }
-
-            return grossAmount / (1 + VatRate);
-        }
-
-        public decimal ComputeVatAmount(decimal netOfVatAmount)
-        {
-            return netOfVatAmount * VatRate;
-        }
-
-        public decimal ComputeEwtAmount(decimal netOfVatAmount, decimal percent)
-        {
-            return netOfVatAmount * percent;
-        }
-
-        public decimal ComputeNetOfEwt(decimal grossAmount, decimal ewtAmount)
-        {
-            return grossAmount - ewtAmount;
         }
     }
 }

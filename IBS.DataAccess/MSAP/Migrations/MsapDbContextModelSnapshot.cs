@@ -271,6 +271,10 @@ namespace IBS.DataAccess.MSAP.Migrations
                         .HasColumnType("timestamp without time zone")
                         .HasColumnName("update_date");
 
+                    b.Property<bool>("WaiveMinimumHours")
+                        .HasColumnType("boolean")
+                        .HasColumnName("waive_minimum_hours");
+
                     b.HasKey("BafRateId")
                         .HasName("pk_mmsi_baf_rates");
 
@@ -297,6 +301,69 @@ namespace IBS.DataAccess.MSAP.Migrations
                         .HasColumnName("RECID");
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("MsapBillingId"));
+
+                    b.Property<string>("AdjustmentAttachmentUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)")
+                        .HasColumnName("adjustment_attachment_url");
+
+                    b.Property<decimal>("AgencyIncentiveAmount")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("agency_incentive_amount");
+
+                    b.Property<string>("AgencyIncentiveBase")
+                        .HasMaxLength(30)
+                        .HasColumnType("varchar(30)")
+                        .HasColumnName("agency_incentive_base");
+
+                    b.Property<string>("AgencyIncentiveMode")
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("agency_incentive_mode");
+
+                    b.Property<string>("AgencyIncentiveName")
+                        .HasMaxLength(120)
+                        .HasColumnType("varchar(120)")
+                        .HasColumnName("agency_incentive_name");
+
+                    b.Property<decimal>("AgencyIncentiveRate")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,4)")
+                        .HasColumnName("agency_incentive_rate");
+
+                    b.Property<int?>("AgencyIncentiveRepresentativeId")
+                        .HasColumnType("integer")
+                        .HasColumnName("agency_incentive_representative_id");
+
+                    b.Property<decimal>("AgentCommissionAmount")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("agent_commission_amount");
+
+                    b.Property<string>("AgentCommissionBase")
+                        .HasMaxLength(30)
+                        .HasColumnType("varchar(30)")
+                        .HasColumnName("agent_commission_base");
+
+                    b.Property<string>("AgentCommissionMode")
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("agent_commission_mode");
+
+                    b.Property<string>("AgentCommissionName")
+                        .HasMaxLength(120)
+                        .HasColumnType("varchar(120)")
+                        .HasColumnName("agent_commission_name");
+
+                    b.Property<decimal>("AgentCommissionRate")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,4)")
+                        .HasColumnName("agent_commission_rate");
+
+                    b.Property<int?>("AgentCommissionRepresentativeId")
+                        .HasColumnType("integer")
+                        .HasColumnName("agent_commission_representative_id");
 
                     b.Property<decimal>("Amount")
                         .HasPrecision(18, 4)
@@ -399,6 +466,20 @@ namespace IBS.DataAccess.MSAP.Migrations
                         .HasColumnType("numeric(18,4)")
                         .HasColumnName("discount");
 
+                    b.Property<bool>("DiscountOnBaf")
+                        .HasColumnType("boolean")
+                        .HasColumnName("discount_on_baf");
+
+                    b.Property<bool>("DiscountOnTariff")
+                        .HasColumnType("boolean")
+                        .HasColumnName("discount_on_tariff");
+
+                    b.Property<string>("DiscountType")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("discount_type");
+
                     b.Property<decimal>("DispatchAmount")
                         .HasPrecision(18, 4)
                         .HasColumnType("numeric(18,4)")
@@ -415,6 +496,20 @@ namespace IBS.DataAccess.MSAP.Migrations
                     b.Property<DateTime?>("EditedDate")
                         .HasColumnType("timestamp without time zone")
                         .HasColumnName("edited_date");
+
+                    b.Property<decimal>("FlatDiscountBaf")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,4)")
+                        .HasColumnName("flat_discount_baf");
+
+                    b.Property<decimal>("FlatDiscountTariff")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,4)")
+                        .HasColumnName("flat_discount_tariff");
+
+                    b.Property<bool>("IncludeSubconInDiscount")
+                        .HasColumnType("boolean")
+                        .HasColumnName("include_subcon_in_discount");
 
                     b.Property<bool>("IsPaid")
                         .HasColumnType("boolean")
@@ -445,6 +540,11 @@ namespace IBS.DataAccess.MSAP.Migrations
                         .HasColumnType("varchar(10)")
                         .HasColumnName("NUMBER");
 
+                    b.Property<string>("PeriodStatus")
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("period_status");
+
                     b.Property<int>("PortId")
                         .HasColumnType("integer")
                         .HasColumnName("PORTNUM");
@@ -461,9 +561,43 @@ namespace IBS.DataAccess.MSAP.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("principal_id");
 
+                    b.Property<bool>("PrintDiscount")
+                        .HasColumnType("boolean")
+                        .HasColumnName("print_discount");
+
                     b.Property<bool>("PrintWht")
                         .HasColumnType("boolean")
                         .HasColumnName("print_wht");
+
+                    b.Property<DateTime?>("RejectedAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("rejected_at");
+
+                    b.Property<string>("RejectedByUserId")
+                        .HasColumnType("text")
+                        .HasColumnName("rejected_by_user_id");
+
+                    b.Property<string>("RejectionReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)")
+                        .HasColumnName("rejection_reason");
+
+                    b.Property<string>("Remarks")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("remarks");
+
+                    b.Property<DateTime?>("ReviewedAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("reviewed_at");
+
+                    b.Property<string>("ReviewedByUserId")
+                        .HasColumnType("text")
+                        .HasColumnName("reviewed_by_user_id");
+
+                    b.Property<int?>("ReviewedRevision")
+                        .HasColumnType("integer")
+                        .HasColumnName("reviewed_revision");
 
                     b.Property<int>("Revision")
                         .ValueGeneratedOnAdd()
@@ -520,6 +654,12 @@ namespace IBS.DataAccess.MSAP.Migrations
                     b.HasKey("MsapBillingId")
                         .HasName("pk_mmsi_billings");
 
+                    b.HasIndex("AgencyIncentiveRepresentativeId")
+                        .HasDatabaseName("ix_mmsi_billings_agency_incentive_representative_id");
+
+                    b.HasIndex("AgentCommissionRepresentativeId")
+                        .HasDatabaseName("ix_mmsi_billings_agent_commission_representative_id");
+
                     b.HasIndex("ApprovedByUserId")
                         .HasDatabaseName("ix_mmsi_billings_approved_by_user_id");
 
@@ -545,6 +685,12 @@ namespace IBS.DataAccess.MSAP.Migrations
                     b.HasIndex("PrincipalId")
                         .HasDatabaseName("ix_mmsi_billings_principal_id");
 
+                    b.HasIndex("RejectedByUserId")
+                        .HasDatabaseName("ix_mmsi_billings_rejected_by_user_id");
+
+                    b.HasIndex("ReviewedByUserId")
+                        .HasDatabaseName("ix_mmsi_billings_reviewed_by_user_id");
+
                     b.HasIndex("Status")
                         .HasDatabaseName("ix_mmsi_billings_status");
 
@@ -561,6 +707,8 @@ namespace IBS.DataAccess.MSAP.Migrations
                     b.ToTable("mmsi_billings", "msap", t =>
                         {
                             t.HasCheckConstraint("ck_billings_approval_evidence", "revision >= 1 AND ((approved_revision IS NULL AND approved_by_user_id IS NULL AND approved_at IS NULL) OR (approved_revision IS NOT NULL AND approved_revision BETWEEN 1 AND revision AND approved_by_user_id IS NOT NULL AND approved_at IS NOT NULL))");
+
+                            t.HasCheckConstraint("ck_billings_review_evidence", "((reviewed_revision IS NULL AND reviewed_by_user_id IS NULL AND reviewed_at IS NULL) OR (reviewed_revision IS NOT NULL AND reviewed_revision BETWEEN 1 AND revision AND reviewed_by_user_id IS NOT NULL AND reviewed_at IS NOT NULL))");
                         });
                 });
 
@@ -833,6 +981,11 @@ namespace IBS.DataAccess.MSAP.Migrations
                         .HasColumnType("text")
                         .HasColumnName("CRNUM");
 
+                    b.Property<string>("PeriodStatus")
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("period_status");
+
                     b.Property<string>("PostedBy")
                         .HasColumnType("varchar(50)")
                         .HasColumnName("posted_by");
@@ -1096,6 +1249,16 @@ namespace IBS.DataAccess.MSAP.Migrations
                         .HasColumnName("accounting_source_id")
                         .HasDefaultValueSql("gen_random_uuid()");
 
+                    b.Property<decimal>("AgencyIncentiveAmount")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("agency_incentive_amount");
+
+                    b.Property<decimal>("AgentCommissionAmount")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("agent_commission_amount");
+
                     b.Property<decimal>("ApOtherTugs")
                         .HasPrecision(18, 4)
                         .HasColumnType("numeric(18,4)")
@@ -1229,6 +1392,15 @@ namespace IBS.DataAccess.MSAP.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("is_manual_tariff_rate");
 
+                    b.Property<bool>("IsSplitPackageTariff")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_split_package_tariff");
+
+                    b.Property<string>("PeriodStatus")
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("period_status");
+
                     b.Property<int>("PortId")
                         .HasColumnType("integer")
                         .HasColumnName("PORTNUM");
@@ -1245,6 +1417,11 @@ namespace IBS.DataAccess.MSAP.Migrations
                     b.Property<string>("Remarks")
                         .HasColumnType("varchar(100)")
                         .HasColumnName("remarks");
+
+                    b.Property<decimal>("SbmaShareAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("sbma_share_amount");
 
                     b.Property<int>("ServiceId")
                         .HasColumnType("integer")
@@ -1282,6 +1459,11 @@ namespace IBS.DataAccess.MSAP.Migrations
                     b.Property<TimeOnly?>("TimeLeft")
                         .HasColumnType("time without time zone")
                         .HasColumnName("time_left");
+
+                    b.Property<decimal?>("Tons")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,4)")
+                        .HasColumnName("tons");
 
                     b.Property<decimal>("TotalBilling")
                         .HasPrecision(18, 4)
@@ -1330,6 +1512,10 @@ namespace IBS.DataAccess.MSAP.Migrations
                         .HasColumnType("varchar(100)")
                         .HasColumnName("voyage_number");
 
+                    b.Property<bool>("WaiveBafMinimumHours")
+                        .HasColumnType("boolean")
+                        .HasColumnName("waive_baf_minimum_hours");
+
                     b.HasKey("DispatchTicketId")
                         .HasName("pk_mmsi_dispatch_tickets");
 
@@ -1372,7 +1558,11 @@ namespace IBS.DataAccess.MSAP.Migrations
 
                     b.ToTable("mmsi_dispatch_tickets", "msap", t =>
                         {
+                            t.HasCheckConstraint("ck_dispatch_tickets_actual_times", "(date_left IS NULL AND time_left IS NULL AND date_arrived IS NULL AND time_arrived IS NULL) OR (date_left IS NOT NULL AND time_left IS NOT NULL AND date_arrived IS NOT NULL AND time_arrived IS NOT NULL AND date_arrived + time_arrived > date_left + time_left)");
+
                             t.HasCheckConstraint("ck_dispatch_tickets_raw_duration", "(raw_duration_hours IS NULL OR raw_duration_hours >= 0) AND (raw_duration_minutes IS NULL OR raw_duration_minutes >= 0)");
+
+                            t.HasCheckConstraint("ck_dispatch_tickets_sbma_share", "sbma_share_amount >= 0");
                         });
                 });
 
@@ -1512,21 +1702,6 @@ namespace IBS.DataAccess.MSAP.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("CustomerId"));
 
-                    b.Property<string>("Address1")
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)")
-                        .HasColumnName("address1");
-
-                    b.Property<string>("Address2")
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)")
-                        .HasColumnName("address2");
-
-                    b.Property<string>("Address3")
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)")
-                        .HasColumnName("address3");
-
                     b.Property<string>("BusinessStyle")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)")
@@ -1603,10 +1778,9 @@ namespace IBS.DataAccess.MSAP.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("is_active");
 
-                    b.Property<string>("MsapRecId")
-                        .HasMaxLength(10)
-                        .HasColumnType("varchar(10)")
-                        .HasColumnName("msap_recid");
+                    b.Property<bool>("PrintDiscount")
+                        .HasColumnType("boolean")
+                        .HasColumnName("print_discount");
 
                     b.Property<string>("Type")
                         .IsRequired()
@@ -1638,6 +1812,7 @@ namespace IBS.DataAccess.MSAP.Migrations
                         .HasName("pk_customers");
 
                     b.HasIndex("CustomerCode")
+                        .IsUnique()
                         .HasDatabaseName("ix_customers_customer_code");
 
                     b.HasIndex("CustomerName")
@@ -1647,145 +1822,6 @@ namespace IBS.DataAccess.MSAP.Migrations
                         {
                             t.HasCheckConstraint("ck_customers_default_cos_discount_percent", "default_cos_discount_percent BETWEEN 0 AND 100");
                         });
-                });
-
-            modelBuilder.Entity("IBS.Models.MSAP.MasterFile.Employee", b =>
-                {
-                    b.Property<int>("EmployeeId")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("integer")
-                        .HasColumnName("employee_id");
-
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("EmployeeId"));
-
-                    b.Property<string>("Address")
-                        .HasMaxLength(255)
-                        .HasColumnType("character varying(255)")
-                        .HasColumnName("address");
-
-                    b.Property<DateOnly?>("BirthDate")
-                        .HasColumnType("date")
-                        .HasColumnName("birth_date");
-
-                    b.Property<string>("Company")
-                        .HasMaxLength(20)
-                        .HasColumnType("character varying(20)")
-                        .HasColumnName("company");
-
-                    b.Property<DateOnly>("DateHired")
-                        .HasColumnType("date")
-                        .HasColumnName("date_hired");
-
-                    b.Property<DateOnly?>("DateResigned")
-                        .HasColumnType("date")
-                        .HasColumnName("date_resigned");
-
-                    b.Property<string>("Department")
-                        .HasMaxLength(50)
-                        .HasColumnType("character varying(50)")
-                        .HasColumnName("department");
-
-                    b.Property<string>("EmployeeNumber")
-                        .IsRequired()
-                        .HasMaxLength(10)
-                        .HasColumnType("character varying(10)")
-                        .HasColumnName("employee_number");
-
-                    b.Property<string>("FirstName")
-                        .IsRequired()
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)")
-                        .HasColumnName("first_name");
-
-                    b.Property<string>("Initial")
-                        .HasMaxLength(5)
-                        .HasColumnType("character varying(5)")
-                        .HasColumnName("initial");
-
-                    b.Property<bool>("IsActive")
-                        .HasColumnType("boolean")
-                        .HasColumnName("is_active");
-
-                    b.Property<bool>("IsManagerial")
-                        .HasColumnType("boolean")
-                        .HasColumnName("is_managerial");
-
-                    b.Property<string>("LastName")
-                        .IsRequired()
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)")
-                        .HasColumnName("last_name");
-
-                    b.Property<string>("MiddleName")
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)")
-                        .HasColumnName("middle_name");
-
-                    b.Property<string>("PagibigNo")
-                        .HasMaxLength(20)
-                        .HasColumnType("character varying(20)")
-                        .HasColumnName("pagibig_no");
-
-                    b.Property<string>("Paygrade")
-                        .HasMaxLength(20)
-                        .HasColumnType("character varying(20)")
-                        .HasColumnName("paygrade");
-
-                    b.Property<string>("PhilhealthNo")
-                        .HasMaxLength(20)
-                        .HasColumnType("character varying(20)")
-                        .HasColumnName("philhealth_no");
-
-                    b.Property<string>("Position")
-                        .IsRequired()
-                        .HasMaxLength(50)
-                        .HasColumnType("character varying(50)")
-                        .HasColumnName("position");
-
-                    b.Property<decimal>("Salary")
-                        .HasPrecision(18, 4)
-                        .HasColumnType("numeric(18,2)")
-                        .HasColumnName("salary");
-
-                    b.Property<string>("SssNo")
-                        .HasMaxLength(20)
-                        .HasColumnType("character varying(20)")
-                        .HasColumnName("sss_no");
-
-                    b.Property<string>("Status")
-                        .IsRequired()
-                        .HasMaxLength(50)
-                        .HasColumnType("character varying(50)")
-                        .HasColumnName("status");
-
-                    b.Property<string>("Suffix")
-                        .HasMaxLength(5)
-                        .HasColumnType("character varying(5)")
-                        .HasColumnName("suffix");
-
-                    b.Property<string>("Supervisor")
-                        .IsRequired()
-                        .HasMaxLength(20)
-                        .HasColumnType("character varying(20)")
-                        .HasColumnName("supervisor");
-
-                    b.Property<string>("TelNo")
-                        .HasMaxLength(20)
-                        .HasColumnType("character varying(20)")
-                        .HasColumnName("tel_no");
-
-                    b.Property<string>("TinNo")
-                        .HasMaxLength(20)
-                        .HasColumnType("character varying(20)")
-                        .HasColumnName("tin_no");
-
-                    b.HasKey("EmployeeId")
-                        .HasName("pk_employees");
-
-                    b.HasIndex("EmployeeNumber")
-                        .HasDatabaseName("ix_employees_employee_number");
-
-                    b.ToTable("employees", "msap");
                 });
 
             modelBuilder.Entity("IBS.Models.MSAP.MasterFile.MsapPostedPeriod", b =>
@@ -1835,6 +1871,111 @@ namespace IBS.DataAccess.MSAP.Migrations
                     b.ToTable("mmsi_posted_periods", "msap");
                 });
 
+            modelBuilder.Entity("IBS.Models.MSAP.MasterFile.MsapRepresentative", b =>
+                {
+                    b.Property<int>("RepresentativeId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("representative_id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("RepresentativeId"));
+
+                    b.Property<string>("Address")
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)")
+                        .HasColumnName("address");
+
+                    b.Property<string>("CalculationBase")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("varchar(30)")
+                        .HasColumnName("calculation_base");
+
+                    b.Property<string>("Category")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("varchar(30)")
+                        .HasColumnName("category");
+
+                    b.Property<string>("CreatedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("created_by");
+
+                    b.Property<DateTime>("CreatedDate")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("created_date");
+
+                    b.Property<int?>("CustomerId")
+                        .HasColumnType("integer")
+                        .HasColumnName("customer_id");
+
+                    b.Property<string>("EditedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("edited_by");
+
+                    b.Property<DateTime?>("EditedDate")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("edited_date");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_active");
+
+                    b.Property<int?>("PrincipalId")
+                        .HasColumnType("integer")
+                        .HasColumnName("principal_id");
+
+                    b.Property<string>("RateMode")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("rate_mode");
+
+                    b.Property<decimal>("RateValue")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,4)")
+                        .HasColumnName("rate_value");
+
+                    b.Property<string>("RepresentativeName")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("varchar(120)")
+                        .HasColumnName("representative_name");
+
+                    b.Property<string>("TaxType")
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("tax_type");
+
+                    b.Property<string>("Tin")
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("tin");
+
+                    b.Property<string>("VatType")
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("vat_type");
+
+                    b.Property<decimal?>("WithholdingTaxPercent")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,4)")
+                        .HasColumnName("withholding_tax_percent");
+
+                    b.HasKey("RepresentativeId")
+                        .HasName("pk_mmsi_representatives");
+
+                    b.HasIndex("CustomerId")
+                        .HasDatabaseName("ix_mmsi_representatives_customer_id");
+
+                    b.HasIndex("PrincipalId")
+                        .HasDatabaseName("ix_mmsi_representatives_principal_id");
+
+                    b.ToTable("mmsi_representatives", "msap");
+                });
+
             modelBuilder.Entity("IBS.Models.MSAP.MasterFile.Port", b =>
                 {
                     b.Property<int>("PortId")
@@ -1843,11 +1984,6 @@ namespace IBS.DataAccess.MSAP.Migrations
                         .HasColumnName("port_id");
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("PortId"));
-
-                    b.Property<string>("MsapRecId")
-                        .HasMaxLength(10)
-                        .HasColumnType("varchar(10)")
-                        .HasColumnName("msap_recid");
 
                     b.Property<string>("PortName")
                         .IsRequired()
@@ -1876,26 +2012,11 @@ namespace IBS.DataAccess.MSAP.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("PrincipalId"));
 
-                    b.Property<string>("Address1")
+                    b.Property<string>("Address")
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("varchar(200)")
-                        .HasColumnName("address1");
-
-                    b.Property<string>("Address2")
-                        .HasMaxLength(200)
-                        .HasColumnType("varchar(200)")
-                        .HasColumnName("address2");
-
-                    b.Property<string>("Address3")
-                        .HasMaxLength(200)
-                        .HasColumnType("varchar(200)")
-                        .HasColumnName("address3");
-
-                    b.Property<string>("Agent")
-                        .HasMaxLength(50)
-                        .HasColumnType("varchar(50)")
-                        .HasColumnName("agent");
+                        .HasColumnName("address");
 
                     b.Property<string>("BusinessType")
                         .HasColumnType("text")
@@ -1912,27 +2033,6 @@ namespace IBS.DataAccess.MSAP.Migrations
                     b.Property<bool>("IsVatable")
                         .HasColumnType("boolean")
                         .HasColumnName("is_vatable");
-
-                    b.Property<string>("Landline1")
-                        .HasColumnType("text")
-                        .HasColumnName("landline1");
-
-                    b.Property<string>("Landline2")
-                        .HasColumnType("text")
-                        .HasColumnName("landline2");
-
-                    b.Property<string>("Mobile1")
-                        .HasColumnType("text")
-                        .HasColumnName("mobile1");
-
-                    b.Property<string>("Mobile2")
-                        .HasColumnType("text")
-                        .HasColumnName("mobile2");
-
-                    b.Property<string>("MsapRecId")
-                        .HasMaxLength(10)
-                        .HasColumnType("varchar(10)")
-                        .HasColumnName("msap_recid");
 
                     b.Property<string>("PrincipalName")
                         .IsRequired()
@@ -1972,11 +2072,6 @@ namespace IBS.DataAccess.MSAP.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("ServiceId"));
 
-                    b.Property<string>("MsapRecId")
-                        .HasMaxLength(10)
-                        .HasColumnType("varchar(10)")
-                        .HasColumnName("msap_recid");
-
                     b.Property<string>("ServiceName")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -1995,161 +2090,6 @@ namespace IBS.DataAccess.MSAP.Migrations
                     b.ToTable("mmsi_services", "msap");
                 });
 
-            modelBuilder.Entity("IBS.Models.MSAP.MasterFile.Supplier", b =>
-                {
-                    b.Property<int>("SupplierId")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("integer")
-                        .HasColumnName("supplier_id");
-
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("SupplierId"));
-
-                    b.Property<string>("Branch")
-                        .HasMaxLength(20)
-                        .HasColumnType("character varying(20)")
-                        .HasColumnName("branch");
-
-                    b.Property<string>("Category")
-                        .IsRequired()
-                        .HasMaxLength(20)
-                        .HasColumnType("character varying(20)")
-                        .HasColumnName("category");
-
-                    b.Property<string>("Company")
-                        .IsRequired()
-                        .HasMaxLength(20)
-                        .HasColumnType("character varying(20)")
-                        .HasColumnName("company");
-
-                    b.Property<string>("CreatedBy")
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)")
-                        .HasColumnName("created_by");
-
-                    b.Property<DateTime>("CreatedDate")
-                        .HasColumnType("timestamp without time zone")
-                        .HasColumnName("created_date");
-
-                    b.Property<string>("EditedBy")
-                        .HasMaxLength(50)
-                        .HasColumnType("character varying(50)")
-                        .HasColumnName("edited_by");
-
-                    b.Property<DateTime?>("EditedDate")
-                        .HasColumnType("timestamp without time zone")
-                        .HasColumnName("edited_date");
-
-                    b.Property<bool>("IsActive")
-                        .HasColumnType("boolean")
-                        .HasColumnName("is_active");
-
-                    b.Property<string>("ProofOfExemptionFileName")
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)")
-                        .HasColumnName("proof_of_exemption_file_name");
-
-                    b.Property<string>("ProofOfExemptionFilePath")
-                        .HasMaxLength(1024)
-                        .HasColumnType("character varying(1024)")
-                        .HasColumnName("proof_of_exemption_file_path");
-
-                    b.Property<string>("ProofOfRegistrationFileName")
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)")
-                        .HasColumnName("proof_of_registration_file_name");
-
-                    b.Property<string>("ProofOfRegistrationFilePath")
-                        .HasMaxLength(1024)
-                        .HasColumnType("character varying(1024)")
-                        .HasColumnName("proof_of_registration_file_path");
-
-                    b.Property<string>("ReasonOfExemption")
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)")
-                        .HasColumnName("reason_of_exemption");
-
-                    b.Property<bool>("RequiresPriceAdjustment")
-                        .HasColumnType("boolean")
-                        .HasColumnName("requires_price_adjustment");
-
-                    b.Property<string>("SupplierAddress")
-                        .IsRequired()
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)")
-                        .HasColumnName("supplier_address");
-
-                    b.Property<string>("SupplierCode")
-                        .HasMaxLength(7)
-                        .HasColumnType("character varying(7)")
-                        .HasColumnName("supplier_code");
-
-                    b.Property<string>("SupplierName")
-                        .IsRequired()
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)")
-                        .HasColumnName("supplier_name");
-
-                    b.Property<string>("SupplierTerms")
-                        .IsRequired()
-                        .HasMaxLength(10)
-                        .HasColumnType("character varying(10)")
-                        .HasColumnName("supplier_terms");
-
-                    b.Property<string>("SupplierTin")
-                        .IsRequired()
-                        .HasMaxLength(20)
-                        .HasColumnType("character varying(20)")
-                        .HasColumnName("supplier_tin");
-
-                    b.Property<string>("TaxType")
-                        .IsRequired()
-                        .HasMaxLength(20)
-                        .HasColumnType("character varying(20)")
-                        .HasColumnName("tax_type");
-
-                    b.Property<string>("TradeName")
-                        .HasMaxLength(255)
-                        .HasColumnType("character varying(255)")
-                        .HasColumnName("trade_name");
-
-                    b.Property<string>("Validity")
-                        .HasMaxLength(20)
-                        .HasColumnType("character varying(20)")
-                        .HasColumnName("validity");
-
-                    b.Property<DateTime?>("ValidityDate")
-                        .HasColumnType("timestamp without time zone")
-                        .HasColumnName("validity_date");
-
-                    b.Property<string>("VatType")
-                        .IsRequired()
-                        .HasMaxLength(10)
-                        .HasColumnType("character varying(10)")
-                        .HasColumnName("vat_type");
-
-                    b.Property<decimal?>("WithholdingTaxPercent")
-                        .HasPrecision(18, 4)
-                        .HasColumnType("numeric(18,4)")
-                        .HasColumnName("withholding_tax_percent");
-
-                    b.Property<string>("ZipCode")
-                        .IsRequired()
-                        .HasMaxLength(10)
-                        .HasColumnType("character varying(10)")
-                        .HasColumnName("zip_code");
-
-                    b.HasKey("SupplierId")
-                        .HasName("pk_suppliers");
-
-                    b.HasIndex("SupplierCode")
-                        .HasDatabaseName("ix_suppliers_supplier_code");
-
-                    b.HasIndex("SupplierName")
-                        .HasDatabaseName("ix_suppliers_supplier_name");
-
-                    b.ToTable("suppliers", "msap");
-                });
-
             modelBuilder.Entity("IBS.Models.MSAP.MasterFile.Terminal", b =>
                 {
                     b.Property<int>("TerminalId")
@@ -2162,11 +2102,6 @@ namespace IBS.DataAccess.MSAP.Migrations
                     b.Property<bool>("IsIoc")
                         .HasColumnType("boolean")
                         .HasColumnName("is_ioc");
-
-                    b.Property<string>("MsapRecId")
-                        .HasMaxLength(10)
-                        .HasColumnType("varchar(10)")
-                        .HasColumnName("msap_recid");
 
                     b.Property<int>("PortId")
                         .HasColumnType("integer")
@@ -2247,11 +2182,6 @@ namespace IBS.DataAccess.MSAP.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("is_active");
 
-                    b.Property<string>("MsapRecId")
-                        .HasMaxLength(10)
-                        .HasColumnType("varchar(10)")
-                        .HasColumnName("msap_recid");
-
                     b.Property<string>("TugMasterName")
                         .IsRequired()
                         .HasMaxLength(50)
@@ -2283,15 +2213,6 @@ namespace IBS.DataAccess.MSAP.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("is_company_owned");
 
-                    b.Property<string>("MsapRecId")
-                        .HasMaxLength(10)
-                        .HasColumnType("varchar(10)")
-                        .HasColumnName("msap_recid");
-
-                    b.Property<int>("PortId")
-                        .HasColumnType("integer")
-                        .HasColumnName("port_id");
-
                     b.Property<string>("TugboatName")
                         .IsRequired()
                         .HasMaxLength(50)
@@ -2311,9 +2232,6 @@ namespace IBS.DataAccess.MSAP.Migrations
                     b.HasKey("TugboatId")
                         .HasName("pk_mmsi_tugboats");
 
-                    b.HasIndex("PortId")
-                        .HasDatabaseName("ix_mmsi_tugboats_port_id");
-
                     b.HasIndex("TugboatOwnerId")
                         .HasDatabaseName("ix_mmsi_tugboats_tugboat_owner_id");
 
@@ -2329,15 +2247,20 @@ namespace IBS.DataAccess.MSAP.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("TugboatOwnerId"));
 
-                    b.Property<decimal>("FixedRate")
-                        .HasPrecision(18, 4)
-                        .HasColumnType("numeric(18,4)")
-                        .HasColumnName("fixed_rate");
+                    b.Property<string>("Address")
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)")
+                        .HasColumnName("address");
 
-                    b.Property<string>("MsapRecId")
-                        .HasMaxLength(10)
-                        .HasColumnType("varchar(10)")
-                        .HasColumnName("msap_recid");
+                    b.Property<string>("TaxType")
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("tax_type");
+
+                    b.Property<string>("Tin")
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("tin");
 
                     b.Property<string>("TugboatOwnerName")
                         .IsRequired()
@@ -2350,6 +2273,16 @@ namespace IBS.DataAccess.MSAP.Migrations
                         .HasMaxLength(3)
                         .HasColumnType("varchar(3)")
                         .HasColumnName("tugboat_owner_number");
+
+                    b.Property<string>("VatType")
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("vat_type");
+
+                    b.Property<decimal?>("WithholdingTaxPercent")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,4)")
+                        .HasColumnName("withholding_tax_percent");
 
                     b.HasKey("TugboatOwnerId")
                         .HasName("pk_mmsi_tugboat_owners");
@@ -2438,9 +2371,13 @@ namespace IBS.DataAccess.MSAP.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("can_edit_dispatch_ticket");
 
-                    b.Property<bool>("CanManageMaritimeMasterFile")
+                    b.Property<bool>("CanManageBankAccountMasterFile")
                         .HasColumnType("boolean")
-                        .HasColumnName("can_manage_maritime_master_file");
+                        .HasColumnName("can_manage_bank_account_master_file");
+
+                    b.Property<bool>("CanManageCustomerMasterFile")
+                        .HasColumnType("boolean")
+                        .HasColumnName("can_manage_customer_master_file");
 
                     b.Property<bool>("CanManageMsapImport")
                         .HasColumnType("boolean")
@@ -2450,13 +2387,53 @@ namespace IBS.DataAccess.MSAP.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("can_manage_other_tug_charges");
 
+                    b.Property<bool>("CanManagePortMasterFile")
+                        .HasColumnType("boolean")
+                        .HasColumnName("can_manage_port_master_file");
+
+                    b.Property<bool>("CanManagePrincipalMasterFile")
+                        .HasColumnType("boolean")
+                        .HasColumnName("can_manage_principal_master_file");
+
                     b.Property<bool>("CanManageRates")
                         .HasColumnType("boolean")
                         .HasColumnName("can_manage_rates");
 
+                    b.Property<bool>("CanManageServiceMasterFile")
+                        .HasColumnType("boolean")
+                        .HasColumnName("can_manage_service_master_file");
+
+                    b.Property<bool>("CanManageTerminalMasterFile")
+                        .HasColumnType("boolean")
+                        .HasColumnName("can_manage_terminal_master_file");
+
+                    b.Property<bool>("CanManageTugMasterMasterFile")
+                        .HasColumnType("boolean")
+                        .HasColumnName("can_manage_tug_master_master_file");
+
+                    b.Property<bool>("CanManageTugboatMasterFile")
+                        .HasColumnType("boolean")
+                        .HasColumnName("can_manage_tugboat_master_file");
+
+                    b.Property<bool>("CanManageTugboatOwnerMasterFile")
+                        .HasColumnType("boolean")
+                        .HasColumnName("can_manage_tugboat_owner_master_file");
+
+                    b.Property<bool>("CanManageVesselMasterFile")
+                        .HasColumnType("boolean")
+                        .HasColumnName("can_manage_vessel_master_file");
+
                     b.Property<bool>("CanReverseBilling")
                         .HasColumnType("boolean")
                         .HasColumnName("can_reverse_billing");
+
+                    b.Property<bool>("CanRevertCollectionBanking")
+                        .HasColumnType("boolean")
+                        .HasColumnName("can_revert_collection_banking");
+
+                    b.Property<bool>("CanReviewBilling")
+                        .HasColumnType("boolean")
+                        .HasColumnName("can_review_billing");
 
                     b.Property<bool>("CanSetTariff")
                         .HasColumnType("boolean")
@@ -2498,11 +2475,6 @@ namespace IBS.DataAccess.MSAP.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("VesselId"));
 
-                    b.Property<string>("MsapRecId")
-                        .HasMaxLength(10)
-                        .HasColumnType("varchar(10)")
-                        .HasColumnName("msap_recid");
-
                     b.Property<string>("VesselName")
                         .IsRequired()
                         .HasMaxLength(50)
@@ -2525,6 +2497,69 @@ namespace IBS.DataAccess.MSAP.Migrations
                         .HasName("pk_mmsi_vessels");
 
                     b.ToTable("mmsi_vessels", "msap");
+                });
+
+            modelBuilder.Entity("IBS.Models.MSAP.MsapAdjustmentLog", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("AttachmentUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)")
+                        .HasColumnName("attachment_url");
+
+                    b.Property<string>("ChangesJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("changes_json");
+
+                    b.Property<string>("DocumentType")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("varchar(40)")
+                        .HasColumnName("document_type");
+
+                    b.Property<string>("EditedBy")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)")
+                        .HasColumnName("edited_by");
+
+                    b.Property<DateTime>("EditedDate")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("edited_date");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)")
+                        .HasColumnName("reason");
+
+                    b.Property<int>("RecordId")
+                        .HasColumnType("integer")
+                        .HasColumnName("record_id");
+
+                    b.Property<string>("ReferenceNumber")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("varchar(50)")
+                        .HasColumnName("reference_number");
+
+                    b.HasKey("Id")
+                        .HasName("pk_mmsi_adjustment_logs");
+
+                    b.HasIndex("EditedDate")
+                        .HasDatabaseName("ix_mmsi_adjustment_logs_edited_date");
+
+                    b.HasIndex("DocumentType", "RecordId")
+                        .HasDatabaseName("ix_mmsi_adjustment_logs_document_type_record_id");
+
+                    b.ToTable("mmsi_adjustment_logs", "msap");
                 });
 
             modelBuilder.Entity("IBS.Models.MSAP.OtherTugCharge", b =>
@@ -2562,6 +2597,11 @@ namespace IBS.DataAccess.MSAP.Migrations
                     b.Property<bool>("IncludesVat")
                         .HasColumnType("boolean")
                         .HasColumnName("includes_vat");
+
+                    b.Property<string>("PeriodStatus")
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("period_status");
 
                     b.Property<string>("PreparedByName")
                         .IsRequired()
@@ -2780,6 +2820,10 @@ namespace IBS.DataAccess.MSAP.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("service_id");
 
+                    b.Property<bool>("SplitAcrossScheduleTickets")
+                        .HasColumnType("boolean")
+                        .HasColumnName("split_across_schedule_tickets");
+
                     b.Property<int>("TerminalId")
                         .HasColumnType("integer")
                         .HasColumnName("terminal_id");
@@ -2792,11 +2836,13 @@ namespace IBS.DataAccess.MSAP.Migrations
                         .HasColumnType("timestamp without time zone")
                         .HasColumnName("update_date");
 
+                    b.Property<string>("VesselType")
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("vessel_type");
+
                     b.HasKey("TariffRateId")
                         .HasName("pk_mmsi_tariff_rates");
-
-                    b.HasIndex("CustomerId")
-                        .HasDatabaseName("ix_mmsi_tariff_rates_customer_id");
 
                     b.HasIndex("PortId")
                         .HasDatabaseName("ix_mmsi_tariff_rates_port_id");
@@ -2806,6 +2852,12 @@ namespace IBS.DataAccess.MSAP.Migrations
 
                     b.HasIndex("TerminalId")
                         .HasDatabaseName("ix_mmsi_tariff_rates_terminal_id");
+
+                    b.HasIndex("CustomerId", "TerminalId", "ServiceId", "AsOfDate", "VesselType")
+                        .IsUnique()
+                        .HasDatabaseName("ix_mmsi_tariff_rates_customer_id_terminal_id_service_id_as_of_");
+
+                    NpgsqlIndexBuilderExtensions.AreNullsDistinct(b.HasIndex("CustomerId", "TerminalId", "ServiceId", "AsOfDate", "VesselType"), false);
 
                     b.ToTable("mmsi_tariff_rates", "msap");
                 });
@@ -2863,6 +2915,10 @@ namespace IBS.DataAccess.MSAP.Migrations
                     b.Property<DateTime?>("EditedDate")
                         .HasColumnType("timestamp without time zone")
                         .HasColumnName("edited_date");
+
+                    b.Property<bool?>("IsIoc")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_ioc");
 
                     b.Property<string>("Notes")
                         .HasColumnType("text")
@@ -2980,6 +3036,10 @@ namespace IBS.DataAccess.MSAP.Migrations
                         .HasMaxLength(450)
                         .HasColumnType("character varying(450)")
                         .HasColumnName("cancelled_by_user_id");
+
+                    b.Property<bool?>("IsManualTariffOverride")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_manual_tariff_override");
 
                     b.Property<decimal?>("ManualBafRate")
                         .HasPrecision(18, 4)
@@ -3182,6 +3242,18 @@ namespace IBS.DataAccess.MSAP.Migrations
 
             modelBuilder.Entity("IBS.Models.MSAP.Billing", b =>
                 {
+                    b.HasOne("IBS.Models.MSAP.MasterFile.MsapRepresentative", "AgencyIncentiveRepresentative")
+                        .WithMany()
+                        .HasForeignKey("AgencyIncentiveRepresentativeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_mmsi_billings_msap_representatives_agency_incentive_represe");
+
+                    b.HasOne("IBS.Models.MSAP.MasterFile.MsapRepresentative", "AgentCommissionRepresentative")
+                        .WithMany()
+                        .HasForeignKey("AgentCommissionRepresentativeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_mmsi_billings_msap_representatives_agent_commission_represe");
+
                     b.HasOne("IBS.Models.ApplicationUser", "ApprovedByUser")
                         .WithMany()
                         .HasForeignKey("ApprovedByUserId")
@@ -3226,6 +3298,18 @@ namespace IBS.DataAccess.MSAP.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_mmsi_billings_msap_principals_principal_id");
 
+                    b.HasOne("IBS.Models.ApplicationUser", "RejectedByUser")
+                        .WithMany()
+                        .HasForeignKey("RejectedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_mmsi_billings_application_user_rejected_by_user_id");
+
+                    b.HasOne("IBS.Models.ApplicationUser", "ReviewedByUser")
+                        .WithMany()
+                        .HasForeignKey("ReviewedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_mmsi_billings_application_user_reviewed_by_user_id");
+
                     b.HasOne("IBS.Models.MSAP.MasterFile.Terminal", "Terminal")
                         .WithMany()
                         .HasForeignKey("TerminalId")
@@ -3240,6 +3324,10 @@ namespace IBS.DataAccess.MSAP.Migrations
                         .IsRequired()
                         .HasConstraintName("fk_mmsi_billings_msap_vessels_vesselnum");
 
+                    b.Navigation("AgencyIncentiveRepresentative");
+
+                    b.Navigation("AgentCommissionRepresentative");
+
                     b.Navigation("ApprovedByUser");
 
                     b.Navigation("BasicBilling");
@@ -3253,6 +3341,10 @@ namespace IBS.DataAccess.MSAP.Migrations
                     b.Navigation("Port");
 
                     b.Navigation("Principal");
+
+                    b.Navigation("RejectedByUser");
+
+                    b.Navigation("ReviewedByUser");
 
                     b.Navigation("Terminal");
 
@@ -3454,6 +3546,25 @@ namespace IBS.DataAccess.MSAP.Migrations
                     b.Navigation("Vessel");
                 });
 
+            modelBuilder.Entity("IBS.Models.MSAP.MasterFile.MsapRepresentative", b =>
+                {
+                    b.HasOne("IBS.Models.MSAP.MasterFile.Customer", "Customer")
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_mmsi_representatives_customers_customer_id");
+
+                    b.HasOne("IBS.Models.MSAP.MasterFile.Principal", "Principal")
+                        .WithMany()
+                        .HasForeignKey("PrincipalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_mmsi_representatives_mmsi_principals_principal_id");
+
+                    b.Navigation("Customer");
+
+                    b.Navigation("Principal");
+                });
+
             modelBuilder.Entity("IBS.Models.MSAP.MasterFile.Principal", b =>
                 {
                     b.HasOne("IBS.Models.MSAP.MasterFile.Customer", "Customer")
@@ -3480,19 +3591,10 @@ namespace IBS.DataAccess.MSAP.Migrations
 
             modelBuilder.Entity("IBS.Models.MSAP.MasterFile.Tugboat", b =>
                 {
-                    b.HasOne("IBS.Models.MSAP.MasterFile.Port", "Port")
-                        .WithMany()
-                        .HasForeignKey("PortId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired()
-                        .HasConstraintName("fk_mmsi_tugboats_mmsi_ports_port_id");
-
                     b.HasOne("IBS.Models.MSAP.MasterFile.TugboatOwner", "TugboatOwner")
                         .WithMany()
                         .HasForeignKey("TugboatOwnerId")
                         .HasConstraintName("fk_mmsi_tugboats_msap_tugboat_owners_tugboat_owner_id");
-
-                    b.Navigation("Port");
 
                     b.Navigation("TugboatOwner");
                 });

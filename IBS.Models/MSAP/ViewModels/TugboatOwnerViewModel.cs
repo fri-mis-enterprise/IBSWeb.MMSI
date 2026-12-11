@@ -11,8 +11,11 @@ namespace IBS.Models.MSAP.ViewModels
             TugboatOwnerId = entity.TugboatOwnerId;
             TugboatOwnerNumber = entity.TugboatOwnerNumber;
             TugboatOwnerName = entity.TugboatOwnerName;
-            FixedRate = entity.FixedRate;
-            MsapRecId = entity.MsapRecId;
+            Address = entity.Address;
+            Tin = entity.Tin;
+            VatType = entity.VatType;
+            TaxType = entity.TaxType;
+            WithholdingTaxPercent = entity.WithholdingTaxPercent;
         }
     }
 }

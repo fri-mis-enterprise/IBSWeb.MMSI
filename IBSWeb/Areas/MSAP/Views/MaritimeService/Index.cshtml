@@ -12,7 +12,7 @@
                 <h1 class="modern-headline-lg ui-page-title">@ViewData["Title"]</h1>
             </div>
             <div class="flex gap-2 ui-actions">
-                <a asp-action="Create" class="modern-btn-primary">
+                <a asp-action="Create" class="modern-btn-primary ui-page-action">
                     <span class="material-symbols-outlined">add_circle</span>
                     CREATE NEW
                 </a>
@@ -42,6 +42,8 @@
     </main>
 </div>
 
+<form id="deleteForm" method="post" asp-antiforgery="false" hidden>@Html.AntiForgeryToken()</form>
+
 @section Scripts {
     <script>
         $(document).ready(function () {
@@ -55,7 +57,7 @@
                     { data: "serviceNumber" },
                     {
                         data: "serviceName",
-                        render: (data) => `<span class="font-bold">${data}</span>`
+                        render: (data, type) => type === 'display' ? `<span class="font-bold">${ModernTable.render.text(data)}</span>` : data
                     },
                     {
                         data: null,
@@ -84,7 +86,9 @@
                 cancelText: 'Cancel'
             }).then((result) => {
                 if (result.isConfirmed) {
-                    window.location.href = url;
+                    const form = document.getElementById('deleteForm');
+                    form.action = url;
+                    form.submit();
                 }
             });
         }

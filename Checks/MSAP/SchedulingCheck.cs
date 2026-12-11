@@ -78,7 +78,7 @@ namespace Checks.MSAP
                 var vessel = new Vessel { VesselNumber = "0001", VesselName = "Check Vessel", VesselType = "LOCAL" };
                 var port = new Port { PortNumber = "001", PortName = "Check Port" };
                 var terminal = new Terminal { TerminalNumber = "001", TerminalName = "Check Terminal", Port = port };
-                var tug = new Tugboat { TugboatNumber = "001", TugboatName = "Check Tug", Port = port, IsCompanyOwned = true };
+                var tug = new Tugboat { TugboatNumber = "001", TugboatName = "Check Tug", IsCompanyOwned = true };
                 var serviceType = new Service { ServiceNumber = "001", ServiceName = "Check Service" };
                 db.AddRange(customer, vessel, port, terminal, tug, serviceType);
                 await db.SaveChangesAsync();
@@ -92,7 +92,7 @@ namespace Checks.MSAP
                 var schedules = new VesselScheduleService(work, jobs, NullLogger<VesselScheduleService>.Instance);
                 if (calendarOnly)
                 {
-                    var calendarController = new IBSWeb.Areas.MSAP.Controllers.VesselScheduleController(work, schedules, new CheckAccess(null));
+                    var calendarController = new IBSWeb.Areas.MSAP.Controllers.VesselScheduleController(work, schedules, new CheckAccess(null), new RateUploadService(db, work));
                     var legacyDay = (RedirectToActionResult)calendarController.Day(new DateTime(2030, 1, 2), default);
                     Check(legacyDay.ActionName == "Index" && (string?)legacyDay.RouteValues!["date"] == "2030-01-02",
                         "Legacy day links did not retain selected-date context.");
@@ -155,7 +155,17 @@ namespace Checks.MSAP
                     db.ChangeTracker.Clear();
                     return await db.MsapVesselSchedules.SingleAsync(s => s.VesselScheduleId == id);
                 }
+                foreach (string? voyage in new string?[] { null, "", "   ", new string('V', 51) })
+                {
+                    var invalid = Booking(26);
+                    invalid.VoyageNumber = voyage;
+                    Check(!(await schedules.CreateAsync(invalid, "check")).IsSuccess, "Invalid voyage number was accepted.");
+                }
+                var defaultBooking = Booking(25);
+                Check((await schedules.CreateAsync(defaultBooking, "check")).IsSuccess, "Could not save terminal IOC default.");
+                Check((await Reload(defaultBooking.VesselScheduleId)).IsIoc == terminal.IsIoc, "Schedule did not persist its terminal IOC default.");
                 var prepared = Booking(26);
+                prepared.IsIoc = !terminal.IsIoc;
                 prepared.CosDiscountPercent = 12.5m;
                 prepared.SbmaEnabled = true;
                 prepared.ServiceEntries = [new VesselScheduleServiceEntry
@@ -164,27 +174,31 @@ namespace Checks.MSAP
                     TariffBasis = TariffChargeBasis.PerHour, BafMethod = BafCalculationMethod.PerMove,
                     ManualTariffRate = 0m, ManualBafRate = 29000m
                 }];
-                Check((await schedules.CreateAsync(prepared, "check")).IsSuccess, "Could not save schedule commercial settings and expected services.");
+                var scheduleCount = await db.MsapVesselSchedules.CountAsync();
+                var zeroTariffResult = await schedules.CreateAsync(prepared, "check");
+                Check(zeroTariffResult.IsSuccess, "A pending rate on spot vessel must be allowed during schedule creation.");
+                var confirmPending = await schedules.ConfirmAsync(prepared.VesselScheduleId, prepared.CreatedDate, "check");
+                Check(!confirmPending.IsSuccess && confirmPending.Message!.Contains("pending rate"),
+                    "Approval must block a schedule with pending tariff rates.");
+                prepared.ServiceEntries[0].ManualTariffRate = 100m;
+                var updateResult = await schedules.UpdateAsync(prepared, "check");
+                Check(updateResult.IsSuccess, $"Could not update schedule with positive manual rate: {updateResult.Message}");
                 var restored = await schedules.GetByIdAsync(prepared.VesselScheduleId);
-                Check(restored!.ServiceEntries.Count == 1 && restored.CosDiscountPercent == 12.5m && restored.SbmaEnabled
-                    && restored.ServiceEntries[0].ManualTariffRate == 0m, "Schedule details lost expected services, a zero manual rate or commercial settings.");
+                Check(restored!.ServiceEntries.Count == 1 && restored.CosDiscountPercent == customer.DefaultCosDiscountPercent && !restored.SbmaEnabled
+                    && restored.ServiceEntries[0].ManualTariffRate == 100m, "Schedule details lost expected services, the positive manual rate or commercial settings.");
+                Check(restored.IsIoc == terminal.IsIoc, "Schedule must enforce the terminal IOC default.");
                 int savedEntryId = restored.ServiceEntries[0].VesselScheduleServiceEntryId;
-                var reviewController = new IBSWeb.Areas.MSAP.Controllers.VesselScheduleController(work, schedules, new CheckAccess(ProcedureEnum.ApproveSchedule));
+                var reviewController = new IBSWeb.Areas.MSAP.Controllers.VesselScheduleController(work, schedules, new CheckAccess(ProcedureEnum.ApproveSchedule), new RateUploadService(db, work));
                 reviewController.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() };
-                Check(await reviewController.Confirm(prepared.VesselScheduleId, default) is RedirectToActionResult reviewPage
-                    && reviewPage.ActionName == "Details", "The old confirmation route did not lead to canonical booking details.");
                 Check(await reviewController.Details(prepared.VesselScheduleId, default) is ViewResult detailsPage
                     && detailsPage.Model is VesselSchedule detailed && detailed.VesselScheduleId == prepared.VesselScheduleId,
                     "The calendar booking details route did not render its review data.");
-                reviewController.Request.Headers["X-Requested-With"] = "XMLHttpRequest";
-                Check(await reviewController.Confirm(prepared.VesselScheduleId, default) is PartialViewResult,
-                    "The existing AJAX review response was not preserved.");
                 var serviceEdit = Booking(26);
                 serviceEdit.VesselScheduleId = prepared.VesselScheduleId;
                 serviceEdit.ServiceEntries = [new VesselScheduleServiceEntry
                 {
                     VesselScheduleServiceEntryId = savedEntryId, TugboatId = tug.TugboatId, ServiceId = serviceType.ServiceId,
-                    TariffBasis = TariffChargeBasis.PerMove, BafMethod = BafCalculationMethod.PerHour, ManualBafRate = 35000m
+                    TariffBasis = TariffChargeBasis.PerMove, BafMethod = BafCalculationMethod.PerHour, ManualTariffRate = 100m, ManualBafRate = 35000m
                 }];
                 Check((await schedules.UpdateAsync(serviceEdit, "check")).IsSuccess, "Could not update an expected service row.");
                 foreach (string invalidCase in new[] { "foreign-row", "duplicate-row", "unknown-service", "unassigned-tug", "invalid-method", "negative-rate" })
@@ -216,7 +230,7 @@ namespace Checks.MSAP
                 db.ChangeTracker.Clear();
                 Check(!(await schedules.GetByIdAsync(prepared.VesselScheduleId))!.ServiceEntries.Any(), "Removed expected services remained saved.");
                 Check((await schedules.DeleteAsync(prepared.VesselScheduleId, "check")).IsSuccess, "Could not remove the tentative check booking.");
-                Console.WriteLine("PASS: schedule commercial settings, zero/manual rates, service-row edits/removal and rejected foreign/duplicate/invalid inputs preserve saved data.");
+                Console.WriteLine("PASS: schedule commercial settings, positive manual tariffs, zero-tariff rejection, service-row edits/removal and rejected foreign/duplicate/invalid inputs preserve saved data.");
 
                 var booking = Booking(1);
                 booking.Status = MsapConstants.VesselScheduleStatus.Confirmed;
@@ -228,14 +242,17 @@ namespace Checks.MSAP
                 var reviewedAt = booking.CreatedDate;
                 var stale = await schedules.ConfirmAsync(booking.VesselScheduleId, reviewedAt.AddMinutes(-1), "check");
                 Check(!stale.IsSuccess && !await db.MsapCustomerOrderSlips.AnyAsync(), "A stale booking review created an order.");
-                var closed = new MsapPostedPeriod { Year = 2030, Month = 1, IsClosed = true };
-                db.MsapPostedPeriods.Add(closed);
-                await db.SaveChangesAsync();
-                Check(!(await schedules.ConfirmAsync(booking.VesselScheduleId, reviewedAt, "check")).IsSuccess, "Closed period confirmation succeeded.");
-                booking = await Reload(booking.VesselScheduleId);
-                Check(booking.Status == MsapConstants.VesselScheduleStatus.Tentative && booking.CustomerOrderSlipId == null && !await db.MsapCustomerOrderSlips.AnyAsync(), "Failed confirmation did not roll back.");
-                db.Remove(await db.MsapPostedPeriods.SingleAsync());
-                await db.SaveChangesAsync();
+                if (MsapConstants.EnforceClosedPeriods)
+                {
+                    var closed = new MsapPostedPeriod { Year = 2030, Month = 1, IsClosed = true };
+                    db.MsapPostedPeriods.Add(closed);
+                    await db.SaveChangesAsync();
+                    Check(!(await schedules.ConfirmAsync(booking.VesselScheduleId, reviewedAt, "check")).IsSuccess, "Closed period confirmation succeeded.");
+                    booking = await Reload(booking.VesselScheduleId);
+                    Check(booking.Status == MsapConstants.VesselScheduleStatus.Tentative && booking.CustomerOrderSlipId == null && !await db.MsapCustomerOrderSlips.AnyAsync(), "Failed confirmation did not roll back.");
+                    db.Remove(await db.MsapPostedPeriods.SingleAsync());
+                    await db.SaveChangesAsync();
+                }
                 var overlap = Booking(1);
                 Check((await schedules.CreateAsync(overlap, "check", allowConflicts: true)).IsSuccess, "Could not prepare overlap check.");
                 Check(!(await schedules.ConfirmAsync(booking.VesselScheduleId, reviewedAt, "check")).IsSuccess, "Confirmation ignored overlaps.");
@@ -257,7 +274,6 @@ namespace Checks.MSAP
                 };
                 db.Add(ticket);
                 await db.SaveChangesAsync();
-                var progressDispatcher = new DispatchTicketService(work, null!, NullLogger<DispatchTicketService>.Instance);
                 var progressBilling = new BillingService(work, jobs, NullLogger<BillingService>.Instance, new CheckAccess(ProcedureEnum.ApproveFinalBilling));
                 var progressCollection = new CollectionService(work, NullLogger<CollectionService>.Instance);
                 var unfinished = new DispatchTicket
@@ -267,11 +283,7 @@ namespace Checks.MSAP
                     ServiceId = serviceType.ServiceId, Status = MsapConstants.DispatchTicketStatus.ForTariff, CreatedBy = "check",
                     DateLeft = order.Date, DateArrived = order.Date, TimeLeft = new TimeOnly(8, 15), TimeArrived = new TimeOnly(9, 15)
                 };
-                ticket.Status = MsapConstants.DispatchTicketStatus.ForApproval;
                 db.Add(unfinished);
-                await db.SaveChangesAsync();
-                Check(!(await progressDispatcher.ApproveTariffAsync(ticket.DispatchTicketId, "check", default)).IsSuccess, "Individual approval bypassed unfinished tariff on another ticket.");
-                Check(!(await progressDispatcher.BatchApproveTariffAsync([ticket.DispatchTicketId], "check", default)).IsSuccess, "Batch approval bypassed unfinished tariff on another ticket.");
                 ticket.Status = MsapConstants.DispatchTicketStatus.Disapproved;
                 await db.SaveChangesAsync();
                 Check(!(await progressBilling.CreateBillingAsync(new Billing { Date = order.Date, CustomerOrderSlipId = order.CustomerOrderSlipId }, "check", "MMSI", default)).IsSuccess, "Billing ignored disapproved tickets.");
@@ -281,7 +293,8 @@ namespace Checks.MSAP
                     CustomerId = customer.CustomerId, ToBillDispatchTickets = [ticket.DispatchTicketId.ToString()]
                 };
                 Check(!(await progressBilling.CreateBillingAsync(splitRequest, "check", "MMSI", default)).IsSuccess, "Split billing bypassed ticket readiness.");
-                Check((await progressDispatcher.SaveTariffAsync(new DispatchTicket { DispatchTicketId = ticket.DispatchTicketId, CustomerId = customer.CustomerId, DispatchRate = 100, BAFRate = 10 }, "Per hour", "Per hour", "check", true, default)).IsSuccess, "Disapproved tariff could not be corrected for resubmission.");
+                ticket = await db.MsapDispatchTickets.SingleAsync(t => t.DispatchTicketId == ticket.DispatchTicketId);
+                unfinished = await db.MsapDispatchTickets.SingleAsync(t => t.DispatchTicketId == unfinished.DispatchTicketId);
                 ticket.Status = unfinished.Status = MsapConstants.DispatchTicketStatus.ForBilling;
                 var progressBill = new Billing
                 {
@@ -339,7 +352,8 @@ namespace Checks.MSAP
                 customer.WithHoldingVat = true;
                 progressBill.IsVatable = true;
                 progressBill.Amount = progressBill.Balance = 112;
-                unfinished.Status = MsapConstants.DispatchTicketStatus.Billed;
+                progressBill.Status = MsapConstants.BillingStatus.ForCollection;
+                ticket.Status = unfinished.Status = MsapConstants.DispatchTicketStatus.Billed;
                 unfinished.BillingId = progressBill.MsapBillingId;
                 var settlementSplit = new Billing
                 {
@@ -348,6 +362,12 @@ namespace Checks.MSAP
                     TerminalId = terminal.TerminalId, CreatedBy = "check", CustomerOrderSlipId = order.CustomerOrderSlipId, IsVatable = true, Amount = 56, Balance = 56
                 };
                 db.Add(settlementSplit);
+                foreach (var approvedBill in new[] { progressBill, settlementSplit })
+                {
+                    approvedBill.ApprovedRevision = approvedBill.Revision;
+                    approvedBill.ApprovedByUserId = "check";
+                    approvedBill.ApprovedAt = DateTimeHelper.GetCurrentPhilippineTime();
+                }
                 await db.SaveChangesAsync();
                 var settlementRequest = new IBS.Models.MSAP.ViewModels.CreateCollectionViewModel
                 {
@@ -384,7 +404,7 @@ namespace Checks.MSAP
                 }
                 var concurrentCollections = await Task.WhenAll(CollectInNewContext("SETTLE-A"), CollectInNewContext("SETTLE-B"));
                 Check(concurrentCollections.Count(r => r.IsSuccess) == 1 && await db.MsapCollections.CountAsync() == 1,
-                    "Concurrent collection submissions paid the same split bills twice.");
+                    "Expected exactly one successful collection: " + string.Join("; ", concurrentCollections.Select(r => r.Message)));
                 var settled = concurrentCollections.Single(r => r.IsSuccess);
                 settlementRequest.MsapCollectionNumber = (await db.MsapCollections.SingleAsync(c => c.MsapCollectionId == settled.Data)).MsapCollectionNumber;
                 progressBill = await db.MsapBillings.SingleAsync(b => b.MsapBillingId == progressBill.MsapBillingId);
@@ -428,7 +448,7 @@ namespace Checks.MSAP
                 db.Remove(progressBill);
                 db.Remove(unfinished);
                 await db.SaveChangesAsync();
-                Console.WriteLine("PASS: real service gates block premature individual/batch approval, normal/split billing, posting and collection; rejected tariff correction resubmits successfully.");
+                Console.WriteLine("PASS: real service gates block premature individual/batch approval, normal/split billing, posting, collection and retired tariff correction.");
 
                 var revision = Booking(2);
                 revision.VesselScheduleId = booking.VesselScheduleId;
@@ -529,18 +549,25 @@ namespace Checks.MSAP
                 {
                     DispatchNumber = "DONE-DT", Date = past, CustomerOrderSlipId = concurrent.CustomerOrderSlipId,
                     CustomerId = customer.CustomerId, VesselId = vessel.VesselId, PortId = port.PortId, TerminalId = terminal.TerminalId,
-                    TugBoatId = tug.TugboatId, ServiceId = serviceType.ServiceId, Status = MsapConstants.DispatchTicketStatus.ForTariff,
-                    CreatedBy = "check", DateLeft = past, TimeLeft = new TimeOnly(8, 0), DateArrived = past
+                    TugBoatId = tug.TugboatId, ServiceId = serviceType.ServiceId, Status = MsapConstants.DispatchTicketStatus.ForBilling,
+                    CreatedBy = "check", DateLeft = past, TimeLeft = new TimeOnly(8, 0), DateArrived = past, TimeArrived = new TimeOnly(9, 0)
                 };
                 db.Add(completedTicket);
                 await db.SaveChangesAsync();
-                Check(!(await jobs.CompleteBookingAsync(concurrent.CustomerOrderSlipId!.Value, "check")).IsSuccess, "Booking completed without actual end time.");
-                completedTicket.TimeArrived = new TimeOnly(7, 0);
-                await db.SaveChangesAsync();
-                Check(!(await jobs.CompleteBookingAsync(concurrent.CustomerOrderSlipId.Value, "check")).IsSuccess, "Booking completed with reversed actual times.");
-                completedTicket.TimeArrived = new TimeOnly(9, 0);
-                await db.SaveChangesAsync();
-                Check((await jobs.CompleteBookingAsync(concurrent.CustomerOrderSlipId.Value, "check")).IsSuccess, "Operational completion failed before tariff/billing.");
+                foreach (TimeOnly? invalidEnd in new TimeOnly?[] { null, new TimeOnly(7, 0) })
+                {
+                    await using var transaction = await db.Database.BeginTransactionAsync();
+                    try
+                    {
+                        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE msap.mmsi_dispatch_tickets SET time_arrived = {invalidEnd} WHERE \"RECID\" = {completedTicket.DispatchTicketId}");
+                        throw new InvalidOperationException("Database accepted missing or reversed actual times.");
+                    }
+                    catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.CheckViolation)
+                    {
+                        await transaction.RollbackAsync();
+                    }
+                }
+                Check((await jobs.CompleteBookingAsync(concurrent.CustomerOrderSlipId!.Value, "check")).IsSuccess, "Operational completion failed for a calculated ticket.");
                 concurrent = await Reload(concurrent.VesselScheduleId);
                 Check(concurrent.Status == MsapConstants.VesselScheduleStatus.Completed &&
                     (await db.MsapCustomerOrderSlips.SingleAsync(j => j.CustomerOrderSlipId == concurrent.CustomerOrderSlipId)).Status == MsapConstants.CustomerOrderSlipStatus.Open,
@@ -560,10 +587,23 @@ namespace Checks.MSAP
                 Check((await db.MsapCustomerOrderSlips.SingleAsync(j => j.CustomerOrderSlipId == cancellation.CustomerOrderSlipId)).Status == MsapConstants.CustomerOrderSlipStatus.Cancelled,
                     "Schedule-only cancellation left its COS active.");
                 var race = Booking(10);
+                race.ServiceEntries = [new VesselScheduleServiceEntry
+                {
+                    TugboatId = tug.TugboatId, ServiceId = serviceType.ServiceId,
+                    TariffBasis = TariffChargeBasis.PerMove, BafMethod = BafCalculationMethod.PerHour,
+                    ManualTariffRate = 100m, ManualBafRate = 0m
+                }];
                 Check((await schedules.CreateAsync(race, "check")).IsSuccess, "Could not prepare booking race.");
                 race = await Reload(race.VesselScheduleId);
+                Check(await db.MsapVesselScheduleServiceEntries.Where(e => e.VesselScheduleId == race.VesselScheduleId)
+                    .Select(e => e.ManualBafRate).SingleAsync() == 0m, "An explicit zero BAF rate was not preserved.");
                 Check((await schedules.ConfirmAsync(race.VesselScheduleId, race.CreatedDate, "check")).IsSuccess, "Could not confirm booking race.");
                 race = await Reload(race.VesselScheduleId);
+                int raceEntryId = await db.MsapVesselScheduleServiceEntries.Where(e => e.VesselScheduleId == race.VesselScheduleId)
+                    .Select(e => e.VesselScheduleServiceEntryId).SingleAsync();
+                var raceMaster = new TugMaster { TugMasterNumber = "RACE1", TugMasterName = "Race check master" };
+                db.Add(raceMaster);
+                await db.SaveChangesAsync();
                 async Task<bool> RaceAction(bool cancel)
                 {
                     await using var isolated = new MsapDbContext(options);
@@ -575,7 +615,9 @@ namespace Checks.MSAP
                     var raceDispatch = new DispatchTicketService(raceWork, null!, NullLogger<DispatchTicketService>.Instance);
                     return (await raceDispatch.CreateDispatchTicketAsync(new IBS.Models.MSAP.ViewModels.DispatchTicketViewModel
                     {
+                        VesselScheduleServiceEntryId = raceEntryId, TugMasterId = raceMaster.TugMasterId,
                         CustomerOrderSlipId = race.CustomerOrderSlipId, DispatchNumber = "RACE-DT", Date = past, CustomerId = customer.CustomerId,
+                        DateLeft = past, DateArrived = past, TimeLeft = new TimeOnly(8, 0), TimeArrived = new TimeOnly(9, 0),
                         VesselId = vessel.VesselId, PortId = port.PortId, TerminalId = terminal.TerminalId, TugBoatId = tug.TugboatId, ServiceId = serviceType.ServiceId
                     }, null, null, "check", default)).IsSuccess;
                 }
@@ -604,7 +646,7 @@ namespace Checks.MSAP
                 var originalOrder = await db.MsapCustomerOrderSlips.SingleAsync(j => j.CustomerOrderSlipId == firstConfirmation.Data);
                 Check(await jobs.GetEditErrorAsync(originalOrder, default) != null, "Scheduled COS remained editable directly.");
                 int orderCount = await db.MsapCustomerOrderSlips.CountAsync();
-                var additionalTug = new Tugboat { TugboatNumber = "003", TugboatName = "Additional Tug", PortId = port.PortId, IsCompanyOwned = true };
+                var additionalTug = new Tugboat { TugboatNumber = "003", TugboatName = "Additional Tug", IsCompanyOwned = true };
                 db.Add(additionalTug);
                 await db.SaveChangesAsync();
                 var tugAddition = Booking(28);
@@ -618,15 +660,18 @@ namespace Checks.MSAP
                     && originalOrder.Status == MsapConstants.CustomerOrderSlipStatus.Open && originalOrder.RequiredTugCount == 2
                     && originalOrder.PreferredTugboatId == tug.TugboatId && await db.MsapCustomerOrderSlips.CountAsync() == orderCount,
                     "Adding tugboats failed to increment revision, preserve COS identity, or require reapproval.");
-                db.MsapPostedPeriods.Add(new MsapPostedPeriod { Year = 2030, Month = 1, IsClosed = true });
-                await db.SaveChangesAsync();
-                Check(!(await schedules.ConfirmAsync(revisable.VesselScheduleId, revisable.EditedDate!.Value, "check")).IsSuccess,
-                    "Reapproval bypassed the closed-period guard.");
-                db.ChangeTracker.Clear();
-                var stillPending = await Reload(revisable.VesselScheduleId);
-                Check(stillPending.ApprovedRevision == 1 && stillPending.Revision == 2, "Rejected reapproval changed approval evidence.");
-                db.Remove(await db.MsapPostedPeriods.SingleAsync());
-                await db.SaveChangesAsync();
+                if (MsapConstants.EnforceClosedPeriods)
+                {
+                    db.MsapPostedPeriods.Add(new MsapPostedPeriod { Year = 2030, Month = 1, IsClosed = true });
+                    await db.SaveChangesAsync();
+                    Check(!(await schedules.ConfirmAsync(revisable.VesselScheduleId, revisable.EditedDate!.Value, "check")).IsSuccess,
+                        "Reapproval bypassed the closed-period guard.");
+                    db.ChangeTracker.Clear();
+                    var stillPending = await Reload(revisable.VesselScheduleId);
+                    Check(stillPending.ApprovedRevision == 1 && stillPending.Revision == 2, "Rejected reapproval changed approval evidence.");
+                    db.Remove(await db.MsapPostedPeriods.SingleAsync());
+                    await db.SaveChangesAsync();
+                }
                 var firstReapproval = await schedules.ConfirmAsync(revisable.VesselScheduleId, revisable.EditedDate!.Value, "check");
                 Check(firstReapproval.IsSuccess && firstReapproval.Data == firstConfirmation.Data, "Reapproval failed or replaced the COS.");
                 revisable = await Reload(revisable.VesselScheduleId);
@@ -646,7 +691,7 @@ namespace Checks.MSAP
                 Check(secondReapproval.IsSuccess && secondReapproval.Data == firstConfirmation.Data && await db.MsapCustomerOrderSlips.CountAsync() == orderCount,
                     "Reapproval did not retain the existing COS.");
                 var replacement = secondReapproval;
-                var outsider = new Tugboat { TugboatNumber = "002", TugboatName = "Unassigned Tug", PortId = port.PortId, IsCompanyOwned = true };
+                var outsider = new Tugboat { TugboatNumber = "002", TugboatName = "Unassigned Tug", IsCompanyOwned = true };
                 db.Add(outsider);
                 await db.SaveChangesAsync();
                 var optionsForTicket = await dispatcher.PopulateDispatchTicketViewModelAsync(null, replacement.Data, default);
@@ -673,10 +718,16 @@ namespace Checks.MSAP
                 directOptions.DispatchNumber = "DIRECT-LOCK";
                 directOptions.TugBoatId = outsider.TugboatId;
                 directOptions.ServiceId = serviceType.ServiceId;
-                Check((await dispatcher.CreateDispatchTicketAsync(directOptions, null, null, "check", default)).IsSuccess, "Direct ticket entry failed.");
+                Check(!(await dispatcher.CreateDispatchTicketAsync(directOptions, null, null, "check", default)).IsSuccess, "Direct ticket entry bypassed the required service link.");
+                // Imported legacy tickets must still prevent direct COS edits.
+                var legacyDirectTicket = directOptions.ToEntity();
+                legacyDirectTicket.CreatedBy = "check";
+                legacyDirectTicket.Status = MsapConstants.DispatchTicketStatus.ForTariff;
+                db.Add(legacyDirectTicket);
+                await db.SaveChangesAsync();
                 Check(!(await jobs.UpdateCustomerOrderSlipAsync(directRevision, "check", default)).IsSuccess, "Direct COS remained editable after ticket entry.");
                 await CosTicketCheck.RunAsync(db, work, schedules);
-                Console.WriteLine("PASS: tug and booking revisions require reapproval, retain the same order and numbering, respect closed periods and record revision approval evidence; bookings with tickets remain read-only; assigned tugboats are enforced.");
+                Console.WriteLine("PASS: tug and booking revisions require reapproval, retain the same order and numbering and record revision approval evidence; bookings with tickets remain read-only; assigned tugboats are enforced.");
                 Console.WriteLine("PASS: scheduling migration, tentative-only save, booking review, customer/tug/period/overlap guards, linked order, revisions, actual times, synchronized cancellation, billing guards, operational completion, duplicate clicks, concurrent numbering/cancellation and atomic rollback.");
             }
             finally

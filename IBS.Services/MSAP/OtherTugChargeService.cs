@@ -1,6 +1,11 @@
 using System.Text.Json;
 using IBS.DataAccess.MSAP.Data;
+using IBS.DataAccess.MSAP.Repository.Msap;
+using IBS.Models.Enums;
+using IBS.Models.Filpride.AccountsPayable;
+using IBS.Models.Filpride.Books;
 using IBS.Models.MSAP;
+using IBS.Models.MSAP.MasterFile;
 using IBS.Models.MSAP.ViewModels;
 using IBS.Utility.MSAP.Constants;
 using IBS.Utility.MSAP.Helpers;
@@ -12,31 +17,34 @@ namespace IBS.Services.MSAP
 {
     public class OtherTugChargeService
     {
+        public const string ContraRevenueAccount = "401020400";
+        public const string InputVatAccount = "101060200";
         private readonly MsapDbContext _db;
         private readonly ICloudStorageService _storage;
         private readonly ILogger<OtherTugChargeService> _logger;
+        private readonly IAccountingContextFactory _accountingContextFactory;
 
-        public OtherTugChargeService(MsapDbContext db, ICloudStorageService storage, ILogger<OtherTugChargeService> logger)
+        public OtherTugChargeService(
+            MsapDbContext db,
+            ICloudStorageService storage,
+            ILogger<OtherTugChargeService> logger,
+            IAccountingContextFactory? accountingContextFactory = null)
         {
             _db = db;
             _storage = storage;
             _logger = logger;
+            _accountingContextFactory = accountingContextFactory ?? AccountingContextFactory.Default;
         }
 
         private IQueryable<DispatchTicket> EligibleTickets()
         {
-            DateTime now = DateTimeHelper.GetCurrentPhilippineTime();
-            DateOnly today = DateOnly.FromDateTime(now);
-            TimeOnly currentTime = TimeOnly.FromDateTime(now);
-            return _db.MsapDispatchTickets.Where(t => t.Customer.Company == MsapConstants.Company_MMSI
-                && !t.Tugboat.IsCompanyOwned && t.Tugboat.TugboatOwnerId != null && t.VesselScheduleServiceEntryId != null
-                && t.ExpectedServiceEntry!.CancelledAt == null
-                && t.CustomerOrderSlipId != null && (t.CustomerOrderSlip!.Status == MsapConstants.CustomerOrderSlipStatus.Open
-                    || t.CustomerOrderSlip.Status == MsapConstants.CustomerOrderSlipStatus.Closed)
-                && t.Status != MsapConstants.DispatchTicketStatus.Deleted && t.DispatchNumber != "" && t.DateLeft != null && t.DateArrived != null
-                && t.TimeLeft != null && t.TimeArrived != null
-                && (t.DateArrived < today || t.DateArrived == today && t.TimeArrived <= currentTime)
-                && (t.DateArrived > t.DateLeft || t.DateArrived == t.DateLeft && t.TimeArrived > t.TimeLeft));
+            return DispatchTicketRepository.QueryOtherTugChargeTickets(_db);
+        }
+
+        private IQueryable<DispatchTicket> AllocationTickets(int cosId, int? chargeId)
+        {
+            return EligibleTickets().Where(t => t.CustomerOrderSlipId == cosId
+                || chargeId.HasValue && t.OtherTugChargeLine != null && t.OtherTugChargeLine.OtherTugChargeId == chargeId);
         }
 
         public async Task<List<OtherTugCharge>> GetForCosAsync(int cosId, CancellationToken ct)
@@ -76,9 +84,9 @@ namespace IBS.Services.MSAP
                 Id = charge?.OtherTugChargeId, Revision = charge?.Revision ?? 0, CustomerOrderSlipId = cosId,
                 TugboatOwnerId = ownerId, ProviderName = charge?.ProviderName ?? initial!.Tugboat.TugboatOwner!.TugboatOwnerName,
                 ProviderReference = charge?.ProviderReference ?? "", DocumentDate = charge?.DocumentDate ?? DateOnly.FromDateTime(DateTimeHelper.GetCurrentPhilippineTime()),
-                IncludesVat = charge?.IncludesVat, Remarks = charge?.Remarks, Charge = charge
+                IncludesVat = charge?.IncludesVat ?? true, Remarks = charge?.Remarks, Charge = charge
             };
-            var query = EligibleTickets().AsNoTracking().Where(t => t.Tugboat.TugboatOwnerId == ownerId
+            var query = AllocationTickets(cosId, id).AsNoTracking().Where(t => t.Tugboat.TugboatOwnerId == ownerId
                 && (t.OtherTugChargeLine == null || t.OtherTugChargeLine.OtherTugChargeId == id));
             if (charge?.ConfirmedAt != null)
             {
@@ -170,20 +178,29 @@ namespace IBS.Services.MSAP
                 {
                     return ServiceResult<int>.Failure("The charge was confirmed or changed. Reload it before saving.");
                 }
+                if (charge.PeriodStatus is not (MsapPeriodStatus.Final or MsapPeriodStatus.Adjusted))
+                {
+                    var periodError = await GuardClosedPeriodAsync(model.DocumentDate, ct)
+                        ?? (model.Id.HasValue ? await GuardClosedPeriodAsync(charge.DocumentDate, ct) : null);
+                    if (periodError != null)
+                    {
+                        return ServiceResult<int>.Failure(periodError);
+                    }
+                }
                 string before = Snapshot(charge);
                 List<int> ids = model.Allocations.Select(l => l.DispatchTicketId).Order().ToList();
-                foreach (int id in ids)
+                foreach (var id in ids)
                 {
-                    await _db.MsapDispatchTickets.FromSqlInterpolated($"SELECT * FROM msap.mmsi_dispatch_tickets WHERE \"RECID\" = {id} FOR UPDATE").LoadAsync(ct);
+                    await _db.LockRowForUpdateAsync<DispatchTicket, int>(id, ct);
                 }
-                var tickets = await EligibleTickets().Include(t => t.Tugboat).ThenInclude(t => t.TugboatOwner)
+                var tickets = await AllocationTickets(model.CustomerOrderSlipId, model.Id).Include(t => t.Tugboat).ThenInclude(t => t.TugboatOwner)
                     .Where(t => ids.Contains(t.DispatchTicketId)).ToListAsync(ct);
                 if (tickets.Count != ids.Count
                     || tickets.Select(t => t.Tugboat.TugboatOwnerId).Distinct().Count() != 1
                     || model.Id.HasValue && tickets[0].Tugboat.TugboatOwnerId != charge.TugboatOwnerId
                     || await _db.MsapOtherTugChargeLines.AnyAsync(l => ids.Contains(l.DispatchTicketId) && l.OtherTugChargeId != model.Id, ct))
                 {
-                    return ServiceResult<int>.Failure("Select recorded tickets for one provider that are not already allocated to another provider bill.");
+                    return ServiceResult<int>.Failure("Select recorded tickets from this COS for one provider that are not already allocated to another provider bill.");
                 }
                 if (!tickets.Any(t => t.CustomerOrderSlipId == model.CustomerOrderSlipId))
                 {
@@ -207,6 +224,10 @@ namespace IBS.Services.MSAP
                     oldDocument = charge.DocumentName;
                     charge.DocumentName = uploaded;
                 }
+                var oldRef = charge.ProviderReference;
+                var oldDate = charge.DocumentDate;
+                var oldVat = charge.IncludesVat;
+                var oldTotal = charge.Lines.Sum(l => l.Amount);
                 charge.TugboatOwnerId = ownerId;
                 charge.ProviderName = tickets[0].Tugboat.TugboatOwner!.TugboatOwnerName;
                 charge.ProviderReference = reference;
@@ -240,6 +261,45 @@ namespace IBS.Services.MSAP
                     _db.MsapOtherTugCharges.Add(charge);
                 }
                 await _db.SaveChangesAsync(ct);
+                if (model.Id.HasValue && charge.PeriodStatus is MsapPeriodStatus.Final or MsapPeriodStatus.Adjusted)
+                {
+                    var newTotal = charge.Lines.Sum(l => l.Amount);
+                    var diffs = new List<MsapFieldChange>();
+                    if (charge.PeriodStatus == MsapPeriodStatus.Final)
+                    {
+                        charge.PeriodStatus = MsapPeriodStatus.Adjusted;
+                        diffs.Add(new MsapFieldChange { Field = "PeriodStatus", Label = "Period Status", Before = MsapPeriodStatus.Final, After = MsapPeriodStatus.Adjusted });
+                    }
+                    if (!string.Equals(oldRef, reference, StringComparison.Ordinal))
+                    {
+                        diffs.Add(new MsapFieldChange { Field = "ProviderReference", Label = "Provider Reference", Before = oldRef, After = reference });
+                    }
+                    if (oldDate != charge.DocumentDate)
+                    {
+                        diffs.Add(new MsapFieldChange { Field = "DocumentDate", Label = "Document Date", Before = oldDate.ToString("yyyy-MM-dd"), After = charge.DocumentDate.ToString("yyyy-MM-dd") });
+                    }
+                    if (oldVat != charge.IncludesVat)
+                    {
+                        diffs.Add(new MsapFieldChange { Field = "IncludesVat", Label = "Includes VAT", Before = oldVat.ToString(), After = charge.IncludesVat.ToString() });
+                    }
+                    if (oldTotal != newTotal)
+                    {
+                        diffs.Add(new MsapFieldChange { Field = "TotalAmount", Label = "Total Amount", Before = oldTotal.ToString("N2"), After = newTotal.ToString("N2") });
+                    }
+                    if (diffs.Count > 0)
+                    {
+                        _db.MsapAdjustmentLogs.Add(new MsapAdjustmentLog
+                        {
+                            DocumentType = "OtherTugCharge",
+                            RecordId = charge.OtherTugChargeId,
+                            ReferenceNumber = reference,
+                            Reason = charge.Remarks ?? "Provider charge details revised",
+                            ChangesJson = System.Text.Json.JsonSerializer.Serialize(diffs),
+                            EditedBy = actor.UserName ?? userId,
+                            EditedDate = charge.UpdatedAt
+                        });
+                    }
+                }
                 _db.AuditTrails.Add(new AuditTrail(actor.UserName ?? userId, $"Saved provider charge {reference}. Before: {before}. After: {Snapshot(charge)}",
                     "Other Tug Charges", charge.OtherTugChargeId, reference) { UserId = userId, ActorName = actor.Name.Trim() });
                 await _db.SaveChangesAsync(ct);
@@ -288,6 +348,14 @@ namespace IBS.Services.MSAP
             {
                 return ServiceResult.Failure("The provider charge changed. Review it again before confirming.");
             }
+            if (charge.PeriodStatus is not (MsapPeriodStatus.Final or MsapPeriodStatus.Adjusted))
+            {
+                var periodError = await GuardClosedPeriodAsync(charge.DocumentDate, ct);
+                if (periodError != null)
+                {
+                    return ServiceResult.Failure(periodError);
+                }
+            }
             List<int> ids = charge.Lines.Select(l => l.DispatchTicketId).ToList();
             List<int> cosIds = await _db.MsapDispatchTickets.Where(t => ids.Contains(t.DispatchTicketId))
                 .Select(t => t.CustomerOrderSlipId!.Value).Distinct().Order().ToListAsync(ct);
@@ -296,7 +364,7 @@ namespace IBS.Services.MSAP
                 var schedule = await _db.MsapVesselSchedules.Where(s => s.CustomerOrderSlipId == cosId).SingleOrDefaultAsync(ct);
                 if (schedule != null)
                 {
-                    await _db.MsapVesselSchedules.FromSqlInterpolated($"SELECT * FROM msap.mmsi_vessel_schedules WHERE vessel_schedule_id = {schedule.VesselScheduleId} FOR UPDATE").LoadAsync(ct);
+                    await _db.LockRowForUpdateAsync<VesselSchedule, int>(schedule.VesselScheduleId, ct);
                     await _db.Entry(schedule).ReloadAsync(ct);
                     if (schedule.ApprovedRevision != schedule.Revision || schedule.Status == MsapConstants.VesselScheduleStatus.Tentative
                         || schedule.Status == MsapConstants.VesselScheduleStatus.Cancelled)
@@ -304,38 +372,365 @@ namespace IBS.Services.MSAP
                         return ServiceResult.Failure("Approve each linked schedule before confirming its provider charge.");
                     }
                 }
-                await _db.MsapCustomerOrderSlips.FromSqlInterpolated($"SELECT * FROM msap.mmsi_customer_order_slips WHERE customer_order_slip_id = {cosId} FOR UPDATE").LoadAsync(ct);
+                await _db.LockRowForUpdateAsync<IBS.Models.MSAP.CustomerOrderSlip, int>(cosId, ct);
             }
             foreach (var line in charge.Lines.OrderBy(l => l.DispatchTicketId))
             {
-                await _db.MsapDispatchTickets.FromSqlInterpolated($"SELECT * FROM msap.mmsi_dispatch_tickets WHERE \"RECID\" = {line.DispatchTicketId} FOR UPDATE").LoadAsync(ct);
+                await _db.LockRowForUpdateAsync<DispatchTicket, int>(line.DispatchTicketId, ct);
             }
-            var tickets = await EligibleTickets().Where(t => ids.Contains(t.DispatchTicketId) && t.Tugboat.TugboatOwnerId == charge.TugboatOwnerId).ToListAsync(ct);
+            var tickets = await EligibleTickets().Include(t => t.Billing)
+                .Where(t => ids.Contains(t.DispatchTicketId) && t.Tugboat.TugboatOwnerId == charge.TugboatOwnerId).ToListAsync(ct);
             if (tickets.Count != ids.Count || ids.Count == 0)
             {
                 return ServiceResult.Failure("Provider assignments or actual tickets changed. Review the charge again.");
+            }
+            await _db.LockRowForShareAsync<TugboatOwner, int>(charge.TugboatOwnerId, ct);
+            var owner = await _db.MsapTugboatOwners.AsNoTracking().SingleAsync(o => o.TugboatOwnerId == charge.TugboatOwnerId, ct);
+            var totalAmount = charge.Lines.Sum(l => l.Amount);
+            if (totalAmount > 0m)
+            {
+                var profileError = TugboatOwnerService.ValidatePaymentProfile(owner, required: true);
+                if (profileError != null)
+                {
+                    return ServiceResult.Failure(profileError);
+                }
             }
             foreach (var ticket in tickets)
             {
                 ticket.ApOtherTugs = charge.Lines.Single(l => l.DispatchTicketId == ticket.DispatchTicketId).Amount;
                 ticket.ApOtherTugsIncludesVat = charge.IncludesVat;
             }
+            charge.ProviderName = owner.TugboatOwnerName;
             charge.ConfirmedAt = DateTimeHelper.GetCurrentPhilippineTime();
             charge.ConfirmedByUserId = userId;
             charge.ConfirmedByName = actor.Name.Trim();
-            _db.AuditTrails.Add(new AuditTrail(actor.UserName ?? userId, $"Confirmed provider charge {charge.ProviderReference}: {Snapshot(charge)}. Payment remains in IBS.",
+            var recognized = false;
+            if (totalAmount > 0m)
+            {
+                try
+                {
+                    recognized = await RecognizeLiabilityAsync(owner, charge, tickets, actor.Name.Trim(), ct);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    _logger.LogWarning(ex, "Could not recognize AP Other Tugs liability for provider charge {ChargeId}: {Message}", id, ex.Message);
+                    return ServiceResult.Failure(ex.Message);
+                }
+            }
+            _db.AuditTrails.Add(new AuditTrail(actor.UserName ?? userId, $"Confirmed provider charge {charge.ProviderReference}: {Snapshot(charge)}.{(recognized ? $" Recognized AP Other Tugs in GL for {charge.ProviderReference}." : "")}",
                 "Other Tug Charges", id, charge.ProviderReference) { UserId = userId, ActorName = actor.Name.Trim() });
             await _db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
-            return ServiceResult.Success("Provider charges confirmed and applied to AP Other Tugs reporting. Payment integration remains pending in IBS.");
+            return ServiceResult.Success(recognized
+                ? $"Provider charges confirmed and recognized in AP Other Tugs ({charge.ProviderReference})."
+                : "Provider charges confirmed and applied to AP Other Tugs reporting.");
+        }
+
+        public async Task<ServiceResult> ReopenConfirmedChargeAsync(int id, string reason, string userId, CancellationToken ct, IFormFile? authorizationFile = null)
+        {
+            string? uploadedAttachment = null;
+            try
+            {
+                if (string.IsNullOrWhiteSpace(reason) || reason.Trim().Length < 5)
+                {
+                    return ServiceResult.Failure("Please provide a valid reason for reopening this charge (minimum 5 characters).");
+                }
+
+                if (authorizationFile is { Length: > 0 } && !await IsSupportedDocumentAsync(authorizationFile, ct))
+                {
+                    return ServiceResult.Failure("Upload a valid PDF, PNG, or JPEG authorization document of up to 10 MB.");
+                }
+
+                var actor = await _db.Users.AsNoTracking().SingleOrDefaultAsync(u => u.Id == userId && u.IsActive, ct);
+                if (actor == null || string.IsNullOrWhiteSpace(actor.Name) || actor.Name.Trim().Length > 255)
+                {
+                    return ServiceResult.Failure("An active account with a full name is required.");
+                }
+
+                await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+                var charge = await LockAsync(id, ct);
+                if (charge == null)
+                {
+                    return ServiceResult.Failure("Provider charge not found.");
+                }
+
+                if (!charge.ConfirmedAt.HasValue)
+                {
+                    return ServiceResult.Failure("This provider charge is not confirmed.");
+                }
+
+                if (charge.PeriodStatus is MsapPeriodStatus.Final or MsapPeriodStatus.Adjusted)
+                {
+                    if (authorizationFile is not { Length: > 0 })
+                    {
+                        return ServiceResult.Failure("An approved authorization document (PDF, PNG, or JPEG) is required to reopen a finalized-period provider charge.");
+                    }
+                }
+                else
+                {
+                    var periodError = await GuardClosedPeriodAsync(charge.DocumentDate, ct);
+                    if (periodError != null)
+                    {
+                        return ServiceResult.Failure(periodError);
+                    }
+                }
+
+                // Check if an active (non-voided/non-canceled) Check Voucher payment exists in IBS AP
+                var (accounting, work) = await _accountingContextFactory.OpenAccountingScopeAsync(_db, ct);
+                await using var _ = accounting;
+
+                var activePayment = await accounting.FilprideTugboatPayments
+                    .Include(p => p.Voucher)
+                    .Where(p => p.OtherTugChargeId == id
+                        && p.Voucher.Status != nameof(CheckVoucherPaymentStatus.Voided)
+                        && p.Voucher.Status != nameof(CheckVoucherPaymentStatus.Canceled))
+                    .FirstOrDefaultAsync(ct);
+
+                if (activePayment != null)
+                {
+                    return ServiceResult.Failure($"Cannot reopen charge: active Check Voucher {activePayment.Voucher.CheckVoucherHeaderNo} exists in IBS AP. Void or cancel the check voucher first.");
+                }
+
+                // Reverse recognized GL entries in FilprideGeneralLedgerBooks
+                var glRef = BuildGlReference(charge.OtherTugChargeId);
+                var glEntries = await accounting.FilprideGeneralLedgerBooks.IgnoreQueryFilters(["TugboatWorkspace"])
+                    .Where(g => g.WorkspaceTugboatId == null && g.Reference == glRef
+                        && g.CounterpartyType == CounterpartyType.TugboatOwner
+                        && g.CounterpartyId == charge.TugboatOwnerId)
+                    .ToListAsync(ct);
+                if (glEntries.Count != 0)
+                {
+                    foreach (var glDate in glEntries.Select(g => g.Date).Distinct())
+                    {
+                        if (await work.IsPeriodPostedAsync(Module.ReceivingReport, glDate, ct))
+                        {
+                            return ServiceResult.Failure($"Cannot reopen charge: recognized GL entries dated {glDate:MMMM yyyy} are in a closed accounting period.");
+                        }
+                    }
+
+                    accounting.FilprideGeneralLedgerBooks.RemoveRange(glEntries);
+                    await accounting.SaveChangesAsync(ct);
+                }
+
+                if (authorizationFile is { Length: > 0 })
+                {
+                    var extension = Path.GetExtension(authorizationFile.FileName).ToLowerInvariant();
+                    uploadedAttachment = $"adjustment-auth-{Guid.NewGuid():N}{extension}";
+                    await _storage.UploadFileAsync(authorizationFile, uploadedAttachment);
+                }
+
+                var priorRevision = charge.Revision;
+                charge.ConfirmedAt = null;
+                charge.ConfirmedByUserId = null;
+                charge.ConfirmedByName = null;
+                charge.Revision += 1;
+                charge.UpdatedAt = DateTimeHelper.GetCurrentPhilippineTime();
+
+                // Clear AP amounts on tickets until re-confirmed
+                var ids = charge.Lines.Select(l => l.DispatchTicketId).ToList();
+                var tickets = await _db.MsapDispatchTickets.Where(t => ids.Contains(t.DispatchTicketId)).ToListAsync(ct);
+                foreach (var ticket in tickets)
+                {
+                    ticket.ApOtherTugs = 0m;
+                    ticket.ApOtherTugsIncludesVat = false;
+                }
+
+                if (charge.PeriodStatus is MsapPeriodStatus.Final or MsapPeriodStatus.Adjusted)
+                {
+                    var changes = new List<MsapFieldChange>();
+                    if (charge.PeriodStatus == MsapPeriodStatus.Final)
+                    {
+                        charge.PeriodStatus = MsapPeriodStatus.Adjusted;
+                        changes.Add(new MsapFieldChange { Field = "PeriodStatus", Label = "Period Status", Before = MsapPeriodStatus.Final, After = MsapPeriodStatus.Adjusted });
+                    }
+                    changes.Add(new MsapFieldChange { Field = "Revision", Label = "Revision", Before = priorRevision.ToString(), After = charge.Revision.ToString() });
+                    changes.Add(new MsapFieldChange { Field = "ConfirmedAt", Label = "Confirmed Date", Before = "Confirmed", After = "Reopened" });
+
+                    var log = new MsapAdjustmentLog
+                    {
+                        DocumentType = "OtherTugCharge",
+                        RecordId = charge.OtherTugChargeId,
+                        ReferenceNumber = charge.ProviderReference,
+                        Reason = reason.Trim(),
+                        AttachmentUrl = uploadedAttachment,
+                        ChangesJson = JsonSerializer.Serialize(changes),
+                        EditedBy = actor.Name.Trim(),
+                        EditedDate = DateTimeHelper.GetCurrentPhilippineTime()
+                    };
+                    await _db.MsapAdjustmentLogs.AddAsync(log, ct);
+                }
+
+                _db.AuditTrails.Add(new AuditTrail(actor.UserName ?? userId,
+                    $"Reopened provider charge {charge.ProviderReference} for revision (rev {charge.Revision}). Reason: {reason.Trim()}",
+                    "Other Tug Charges", charge.OtherTugChargeId, charge.ProviderReference)
+                {
+                    UserId = userId,
+                    ActorName = actor.Name.Trim()
+                });
+
+                await _db.SaveChangesAsync(ct);
+                await transaction.CommitAsync(ct);
+                uploadedAttachment = null;
+
+                return ServiceResult.Success($"Provider charge {charge.ProviderReference} reopened for revision successfully.");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to reopen provider charge {Id}", id);
+                return ServiceResult.Failure($"Failed to reopen provider charge: {ExceptionHelper.GetErrorMessage(ex)}");
+            }
+            finally
+            {
+                if (uploadedAttachment != null)
+                {
+                    try
+                    {
+                        await _storage.DeleteFileAsync(uploadedAttachment);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning(ex, "Could not remove unused authorization document {FileName}", uploadedAttachment);
+                    }
+                }
+            }
+        }
+
+        public static (decimal Gross, decimal Net, decimal InputVat) CalculateRecognition(TugboatOwner owner, OtherTugCharge charge)
+        {
+            var (gross, _) = TugboatPaymentService.Calculate(owner, charge);
+            var vatable = owner.VatType == "Vatable";
+            var net = vatable ? Math.Round(gross / 1.12m, 2, MidpointRounding.AwayFromZero) : gross;
+            var inputVat = gross - net;
+            return (gross, net, inputVat);
+        }
+
+        private async Task<bool> RecognizeLiabilityAsync(TugboatOwner owner, OtherTugCharge charge, List<DispatchTicket> tickets, string actor, CancellationToken ct)
+        {
+            var (accounting, work) = await _accountingContextFactory.OpenAccountingScopeAsync(_db, ct);
+            await using var _ = accounting;
+            var (gross, net, inputVat) = CalculateRecognition(owner, charge);
+            var billingDate = tickets.Where(t => t.Billing != null).Select(t => t.Billing!.Date).DefaultIfEmpty(charge.DocumentDate).Max();
+            var recognitionDate = billingDate;
+            var closedPeriodAdjustment = false;
+            if (await work.IsPeriodPostedAsync(Module.ReceivingReport, recognitionDate, ct))
+            {
+                closedPeriodAdjustment = true;
+                var today = DateOnly.FromDateTime(DateTimeHelper.GetCurrentPhilippineTime());
+                var minOpenDate = DateOnly.FromDateTime(await work.GetMinimumPeriodBasedOnThePostedPeriods(Module.ReceivingReport, ct));
+                recognitionDate = today >= minOpenDate ? today : minOpenDate;
+                if (recognitionDate > charge.DocumentDate)
+                {
+                    recognitionDate = charge.DocumentDate >= minOpenDate ? charge.DocumentDate : recognitionDate;
+                }
+            }
+            var glRef = BuildGlReference(charge.OtherTugChargeId);
+            var existing = await accounting.FilprideGeneralLedgerBooks.IgnoreQueryFilters(["TugboatWorkspace"])
+                .AnyAsync(g => g.WorkspaceTugboatId == null && g.Reference == glRef
+                    && g.CounterpartyType == CounterpartyType.TugboatOwner
+                    && g.CounterpartyId == owner.TugboatOwnerId, ct);
+            if (existing)
+            {
+                return true;
+            }
+            var contraAccount = await accounting.FilprideChartOfAccounts.SingleOrDefaultAsync(a => a.AccountNumber == ContraRevenueAccount && !a.IsMain && !a.IsHidden, ct)
+                ?? throw new InvalidOperationException("Required posting account is unavailable: " + ContraRevenueAccount);
+            var apAccount = await accounting.FilprideChartOfAccounts.SingleOrDefaultAsync(a => a.AccountNumber == TugboatPaymentService.ApAccount && !a.IsMain && !a.IsHidden, ct)
+                ?? throw new InvalidOperationException("Required posting account is unavailable: " + TugboatPaymentService.ApAccount);
+            var now = DateTimeHelper.GetCurrentPhilippineTime();
+            var particulars = closedPeriodAdjustment
+                ? $"ADJUSTMENT ON SET UP A/P OTHER TUGS - {owner.TugboatOwnerName} ({charge.ProviderReference}; BILLING DATE {billingDate:MMM dd, yyyy})"
+                : $"SET UP A/P OTHER TUGS - {owner.TugboatOwnerName} ({charge.ProviderReference})";
+
+            var ledgers = new List<FilprideGeneralLedgerBook>
+            {
+                new()
+                {
+                    WorkspaceTugboatId = null,
+                    Date = recognitionDate,
+                    Reference = glRef,
+                    Description = particulars,
+                    AccountId = contraAccount.AccountId,
+                    AccountNo = ContraRevenueAccount,
+                    AccountTitle = contraAccount.AccountName,
+                    Debit = net,
+                    Credit = 0m,
+                    CreatedBy = actor,
+                    CreatedDate = now,
+                    IsPosted = true,
+                    ModuleType = nameof(ModuleType.Purchase),
+                    CounterpartyType = CounterpartyType.TugboatOwner,
+                    CounterpartyId = owner.TugboatOwnerId,
+                    CounterpartyName = owner.TugboatOwnerName
+                }
+            };
+            if (inputVat > 0m)
+            {
+                var vatAccount = await accounting.FilprideChartOfAccounts.SingleOrDefaultAsync(a => a.AccountNumber == InputVatAccount && !a.IsMain && !a.IsHidden, ct)
+                    ?? throw new InvalidOperationException("Required posting account is unavailable: " + InputVatAccount);
+                ledgers.Add(new FilprideGeneralLedgerBook
+                {
+                    WorkspaceTugboatId = null,
+                    Date = recognitionDate,
+                    Reference = glRef,
+                    Description = particulars,
+                    AccountId = vatAccount.AccountId,
+                    AccountNo = InputVatAccount,
+                    AccountTitle = vatAccount.AccountName,
+                    Debit = inputVat,
+                    Credit = 0m,
+                    CreatedBy = actor,
+                    CreatedDate = now,
+                    IsPosted = true,
+                    ModuleType = nameof(ModuleType.Purchase),
+                    CounterpartyType = CounterpartyType.TugboatOwner,
+                    CounterpartyId = owner.TugboatOwnerId,
+                    CounterpartyName = owner.TugboatOwnerName
+                });
+            }
+            ledgers.Add(new FilprideGeneralLedgerBook
+            {
+                WorkspaceTugboatId = null,
+                Date = recognitionDate,
+                Reference = glRef,
+                Description = particulars,
+                AccountId = apAccount.AccountId,
+                AccountNo = TugboatPaymentService.ApAccount,
+                AccountTitle = apAccount.AccountName,
+                Debit = 0m,
+                Credit = gross,
+                CreatedBy = actor,
+                CreatedDate = now,
+                IsPosted = true,
+                ModuleType = nameof(ModuleType.Purchase),
+                CounterpartyType = CounterpartyType.TugboatOwner,
+                CounterpartyId = owner.TugboatOwnerId,
+                CounterpartyName = owner.TugboatOwnerName
+            });
+            await accounting.FilprideGeneralLedgerBooks.AddRangeAsync(ledgers, ct);
+            await accounting.FilprideAuditTrails.AddAsync(new FilprideAuditTrail(actor,
+                $"Posted AP Other Tugs direct GL entries for {charge.ProviderReference}", "Other Tug Charges"), ct);
+            await accounting.SaveChangesAsync(ct);
+            return true;
+        }
+
+        private async Task<string?> GuardClosedPeriodAsync(DateOnly date, CancellationToken ct)
+        {
+            if (!MsapConstants.EnforceClosedPeriods)
+            {
+                return null;
+            }
+
+            var isClosed = await _db.MsapPostedPeriods
+                .AsNoTracking()
+                .AnyAsync(p => p.Year == date.Year && p.Month == date.Month && p.IsClosed, ct);
+            return isClosed ? $"Cannot modify: {date:MMMM yyyy} is closed." : null;
         }
 
         private async Task<OtherTugCharge?> LockAsync(int id, CancellationToken ct)
         {
-            var charge = await _db.MsapOtherTugCharges.FromSqlInterpolated($"SELECT * FROM msap.mmsi_other_tug_charges WHERE other_tug_charge_id = {id} FOR UPDATE").SingleOrDefaultAsync(ct);
+            var charge = await _db.FindForUpdateAsync<OtherTugCharge, int>(id, reload: true, ct);
             if (charge != null)
             {
-                await _db.Entry(charge).ReloadAsync(ct);
                 await _db.Entry(charge).Collection(c => c.Lines).LoadAsync(ct);
                 if (charge.Lines.Count == 0 || await _db.MsapOtherTugChargeLines.AnyAsync(l => l.OtherTugChargeId == id
                     && l.Ticket.Customer.Company != MsapConstants.Company_MMSI, ct))
@@ -344,6 +739,11 @@ namespace IBS.Services.MSAP
                 }
             }
             return charge;
+        }
+
+        private static string BuildGlReference(int otherTugChargeId)
+        {
+            return $"OTC-{otherTugChargeId}";
         }
 
         private static string Snapshot(OtherTugCharge charge)

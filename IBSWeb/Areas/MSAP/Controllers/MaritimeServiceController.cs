@@ -9,7 +9,7 @@ using ApplicationUser = IBS.Models.ApplicationUser;
 namespace IBSWeb.Areas.MSAP.Controllers
 {
     [Area("MSAP")]
-    [RequireAnyAccess("Access denied. You don't have permission to manage maritime master files.", ProcedureEnum.ManageMaritimeMasterFile)]
+    [RequireAnyAccess("Access denied. You don't have permission to manage the Service master file.", ProcedureEnum.ManageServiceMasterFile)]
     public class MaritimeServiceController(
         IMaritimeServiceService maritimeService,
         UserManager<ApplicationUser> userManager)
@@ -77,6 +77,8 @@ namespace IBSWeb.Areas.MSAP.Controllers
             return View(model);
         }
 
+        [HttpPost]
+        [ValidateAntiForgeryToken]
         public async Task<IActionResult> Delete(int id, CancellationToken cancellationToken)
         {
             var result = await maritimeService.DeleteAsync(id, userManager.GetUserName(User)!, cancellationToken);

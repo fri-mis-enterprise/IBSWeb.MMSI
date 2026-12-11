@@ -74,6 +74,10 @@ namespace IBS.Models.MSAP
 
         public decimal TotalHours { get; set; }
 
+        [Display(Name = "Tons")]
+        [Column(TypeName = "numeric(18,4)")]
+        public decimal? Tons { get; set; }
+
         [Display(Name = "Raw Duration (Hours)")]
         [Column(TypeName = "numeric(18,4)")]
         public decimal? RawDurationHours { get; set; }
@@ -142,11 +146,30 @@ namespace IBS.Models.MSAP
             && OtherTugChargeLine?.Charge.ConfirmedAt == null;
 
         public decimal ApOtherTugs { get; set; }
+
+        [Microsoft.AspNetCore.Mvc.ModelBinding.BindNever]
+        [System.Text.Json.Serialization.JsonIgnore]
+        [Column(TypeName = "numeric(18,2)")]
+        public decimal SbmaShareAmount { get; set; }
+
+        [Microsoft.AspNetCore.Mvc.ModelBinding.BindNever]
+        [System.Text.Json.Serialization.JsonIgnore]
+        [Column(TypeName = "numeric(18,2)")]
+        public decimal AgencyIncentiveAmount { get; set; }
+
+        [Microsoft.AspNetCore.Mvc.ModelBinding.BindNever]
+        [System.Text.Json.Serialization.JsonIgnore]
+        [Column(TypeName = "numeric(18,2)")]
+        public decimal AgentCommissionAmount { get; set; }
         public bool ApOtherTugsIncludesVat { get; set; } = true;
 
         public bool IsManualTariffRate { get; set; }
 
         public bool IsManualBafRate { get; set; }
+
+        public bool IsSplitPackageTariff { get; set; }
+
+        public bool WaiveBafMinimumHours { get; set; }
 
         public string? TariffBy { get; set; }
 
@@ -223,6 +246,10 @@ namespace IBS.Models.MSAP
         public Service Service { get; set; } = null!; //carries the columns of one record
 
         #endregion ---Columns with Table relations---
+
+        [Column(TypeName = "varchar(20)")]
+        [MaxLength(20)]
+        public string? PeriodStatus { get; set; }
 
         [NotMapped]
         public bool IsMonthClosed { get; set; }

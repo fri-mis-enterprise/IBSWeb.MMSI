@@ -70,11 +70,34 @@ namespace IBSWeb.Areas.MSAP.Controllers
                 var result = await _charges.ConfirmAsync(id, reviewedRevision, UserId, ct);
                 return Json(new { success = result.IsSuccess, message = result.Message });
             }
+            catch (InvalidOperationException ex)
+            {
+                _logger.LogWarning(ex, "Could not confirm provider charge {ChargeId}: {Message}", id, ex.Message);
+                return Json(new { success = false, message = ex.Message });
+            }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _logger.LogError(ex, "Could not confirm provider charge {ChargeId}", id);
                 return Json(new { success = false, message = "Unable to confirm the charge. Reload and review the current details." });
             }
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        [RequireAccess(ProcedureEnum.ConfirmOtherTugCharges)]
+        public async Task<IActionResult> Reopen(int id, int? customerOrderSlipId, string reason, IFormFile? authorizationFile, CancellationToken ct)
+        {
+            var result = await _charges.ReopenConfirmedChargeAsync(id, reason, UserId, ct, authorizationFile);
+            if (result.IsSuccess)
+            {
+                TempData["success"] = result.Message;
+            }
+            else
+            {
+                TempData["error"] = result.Message;
+            }
+
+            return RedirectToAction(nameof(Editor), new { customerOrderSlipId, id });
         }
     }
 }

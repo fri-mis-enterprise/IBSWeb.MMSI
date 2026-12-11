@@ -29,10 +29,6 @@ namespace IBS.DataAccess.MSAP.Data
 
         public DbSet<Customer> Customers { get; set; }
 
-        public DbSet<Supplier> Suppliers { get; set; }
-
-        public DbSet<Employee> Employees { get; set; }
-
         public DbSet<Terms> Terms { get; set; }
 
         #endregion
@@ -56,6 +52,8 @@ namespace IBS.DataAccess.MSAP.Data
 
         public DbSet<CollectionBill> MsapCollectionBills { get; set; }
 
+        public DbSet<MsapAdjustmentLog> MsapAdjustmentLogs { get; set; }
+
         #endregion
 
         #region --Master File Entity
@@ -64,6 +62,7 @@ namespace IBS.DataAccess.MSAP.Data
         public DbSet<TugboatOwner> MsapTugboatOwners { get; set; }
         public DbSet<Port> MsapPorts { get; set; }
         public DbSet<Principal> MsapPrincipals { get; set; }
+        public DbSet<MsapRepresentative> MsapRepresentatives { get; set; }
         public DbSet<Terminal> MsapTerminals { get; set; }
         public DbSet<Tugboat> MsapTugboats { get; set; }
         public DbSet<TugMaster> MsapTugMasters { get; set; }
@@ -100,6 +99,10 @@ namespace IBS.DataAccess.MSAP.Data
             builder.Entity<Billing>().ToTable("mmsi_billings");
             builder.Entity<Billing>().HasOne(b => b.BasicBilling).WithOne(b => b.BafBilling)
                 .HasForeignKey<Billing>(b => b.BasicBillingId).OnDelete(DeleteBehavior.Restrict);
+            builder.Entity<Billing>().HasOne(b => b.AgencyIncentiveRepresentative).WithMany()
+                .HasForeignKey(b => b.AgencyIncentiveRepresentativeId).OnDelete(DeleteBehavior.Restrict);
+            builder.Entity<Billing>().HasOne(b => b.AgentCommissionRepresentative).WithMany()
+                .HasForeignKey(b => b.AgentCommissionRepresentativeId).OnDelete(DeleteBehavior.Restrict);
             builder.Entity<Collection>().ToTable("mmsi_collections");
             builder.Entity<OtherTugCharge>(charge =>
             {
@@ -123,9 +126,24 @@ namespace IBS.DataAccess.MSAP.Data
             builder.Entity<Vessel>().ToTable("mmsi_vessels");
             builder.Entity<Service>().ToTable("mmsi_services");
             builder.Entity<Principal>().ToTable("mmsi_principals");
-            builder.Entity<TariffRate>().ToTable("mmsi_tariff_rates");
-            builder.Entity<BafRate>().ToTable("mmsi_baf_rates");
-            builder.Entity<BafRate>().HasIndex(rate => new { rate.CustomerId, rate.TerminalId, rate.ServiceId, rate.AsOfDate });
+            builder.Entity<MsapRepresentative>(rep =>
+            {
+                rep.ToTable("mmsi_representatives");
+                rep.HasOne(r => r.Customer).WithMany().HasForeignKey(r => r.CustomerId).OnDelete(DeleteBehavior.Restrict);
+                rep.HasOne(r => r.Principal).WithMany().HasForeignKey(r => r.PrincipalId).OnDelete(DeleteBehavior.Restrict);
+            });
+            builder.Entity<TariffRate>(tariff =>
+            {
+                tariff.ToTable("mmsi_tariff_rates");
+                tariff.HasIndex(rate => new { rate.CustomerId, rate.TerminalId, rate.ServiceId, rate.AsOfDate, rate.VesselType })
+                    .IsUnique()
+                    .AreNullsDistinct(false);
+            });
+            builder.Entity<BafRate>(baf =>
+            {
+                baf.ToTable("mmsi_baf_rates");
+                baf.HasIndex(rate => new { rate.CustomerId, rate.TerminalId, rate.ServiceId, rate.AsOfDate });
+            });
             builder.Entity<RateUpload>().ToTable("mmsi_rate_uploads");
             builder.Entity<RateUpload>().HasIndex(upload => new { upload.Company, upload.UploadedAt });
             builder.Entity<Tugboat>().ToTable("mmsi_tugboats");
@@ -135,6 +153,12 @@ namespace IBS.DataAccess.MSAP.Data
             builder.Entity<VesselScheduleServiceEntry>().ToTable("mmsi_vessel_schedule_service_entries");
             builder.Entity<UserAccess>().ToTable("mmsi_user_accesses");
             builder.Entity<MsapPostedPeriod>().ToTable("mmsi_posted_periods");
+            builder.Entity<MsapAdjustmentLog>(log =>
+            {
+                log.ToTable("mmsi_adjustment_logs");
+                log.HasIndex(x => new { x.DocumentType, x.RecordId });
+                log.HasIndex(x => x.EditedDate);
+            });
             builder.Entity<ApplicationUser>().Ignore(u => u.UserNotifications)
                 .ToTable("AspNetUsers", "public", table => table.ExcludeFromMigrations());
             builder.Entity<IdentityRole>()
@@ -162,21 +186,8 @@ namespace IBS.DataAccess.MSAP.Data
                 c.ToTable(table => table.HasCheckConstraint("ck_customers_default_cos_discount_percent",
                     "default_cos_discount_percent BETWEEN 0 AND 100"));
                 c.Property(x => x.DefaultCosDiscountPercent).HasDefaultValue(0m);
-                c.HasIndex(c => c.CustomerCode);
+                c.HasIndex(c => c.CustomerCode).IsUnique();
                 c.HasIndex(c => c.CustomerName);
-            });
-
-            // Supplier
-            builder.Entity<Supplier>(s =>
-            {
-                s.HasIndex(s => s.SupplierCode);
-                s.HasIndex(s => s.SupplierName);
-            });
-
-            // Employee
-            builder.Entity<Employee>(c =>
-            {
-                c.HasIndex(c => c.EmployeeNumber);
             });
 
             #endregion
@@ -195,9 +206,17 @@ namespace IBS.DataAccess.MSAP.Data
             builder.Entity<Billing>(b =>
             {
                 b.Property(x => x.Revision).HasDefaultValue(1);
-                b.ToTable(table => table.HasCheckConstraint("ck_billings_approval_evidence",
-                    "revision >= 1 AND ((approved_revision IS NULL AND approved_by_user_id IS NULL AND approved_at IS NULL)"
-                    + " OR (approved_revision IS NOT NULL AND approved_revision BETWEEN 1 AND revision AND approved_by_user_id IS NOT NULL AND approved_at IS NOT NULL))"));
+                b.ToTable(table =>
+                {
+                    table.HasCheckConstraint("ck_billings_approval_evidence",
+                        "revision >= 1 AND ((approved_revision IS NULL AND approved_by_user_id IS NULL AND approved_at IS NULL)"
+                        + " OR (approved_revision IS NOT NULL AND approved_revision BETWEEN 1 AND revision AND approved_by_user_id IS NOT NULL AND approved_at IS NOT NULL))");
+                    table.HasCheckConstraint("ck_billings_review_evidence",
+                        "((reviewed_revision IS NULL AND reviewed_by_user_id IS NULL AND reviewed_at IS NULL)"
+                        + " OR (reviewed_revision IS NOT NULL AND reviewed_revision BETWEEN 1 AND revision AND reviewed_by_user_id IS NOT NULL AND reviewed_at IS NOT NULL))");
+                });
+                b.HasOne(x => x.ReviewedByUser).WithMany().HasForeignKey(x => x.ReviewedByUserId).OnDelete(DeleteBehavior.Restrict);
+                b.HasOne(x => x.RejectedByUser).WithMany().HasForeignKey(x => x.RejectedByUserId).OnDelete(DeleteBehavior.Restrict);
                 b.HasOne(x => x.ApprovedByUser).WithMany().HasForeignKey(x => x.ApprovedByUserId).OnDelete(DeleteBehavior.Restrict);
                 b.HasIndex(x => new { x.Year, x.MsapBillingNumber, x.Company }).IsUnique();
                 b.HasIndex(x => x.Date);
@@ -294,10 +313,16 @@ namespace IBS.DataAccess.MSAP.Data
             builder.Entity<DispatchTicket>(dt =>
             {
                 dt.Property(x => x.ApOtherTugsIncludesVat).HasDefaultValue(true);
+                dt.Property(x => x.SbmaShareAmount).HasPrecision(18, 2);
                 dt.ToTable(table =>
                 {
                     table.HasCheckConstraint("ck_dispatch_tickets_raw_duration",
                         "(raw_duration_hours IS NULL OR raw_duration_hours >= 0) AND (raw_duration_minutes IS NULL OR raw_duration_minutes >= 0)");
+                    table.HasCheckConstraint("ck_dispatch_tickets_actual_times",
+                        "(date_left IS NULL AND time_left IS NULL AND date_arrived IS NULL AND time_arrived IS NULL) OR "
+                        + "(date_left IS NOT NULL AND time_left IS NOT NULL AND date_arrived IS NOT NULL AND time_arrived IS NOT NULL "
+                        + "AND date_arrived + time_arrived > date_left + time_left)");
+                    table.HasCheckConstraint("ck_dispatch_tickets_sbma_share", "sbma_share_amount >= 0");
                 });
                 dt.HasIndex(x => x.Status);
                 dt.HasIndex(x => x.CustomerId);
@@ -319,16 +344,6 @@ namespace IBS.DataAccess.MSAP.Data
                     .HasForeignKey(x => x.VesselScheduleServiceEntryId)
                     .OnDelete(DeleteBehavior.Restrict);
             });
-
-            builder.Entity<Tugboat>(t =>
-            {
-                t.HasOne(x => x.Port)
-                    .WithMany()
-                    .HasForeignKey(x => x.PortId)
-                    .OnDelete(DeleteBehavior.Restrict);
-            });
-
-
 
             builder.Entity<CollectionBill>(cb =>
             {
