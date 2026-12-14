@@ -6,6 +6,45 @@ and this project adheres to **Semantic Versioning (SemVer)**.
 
 ---
 
+## [v5.7.4] - 2026-12-14
+
+### Fixed
+- Fix column sorting in the Filpride Collection Receipt list for the Customer and Payment Amount columns.
+- Fix sorting by the Status column in the Filpride Journal Voucher export list.
+- Fix sorting by the Date, Payee, and Status columns in the Filpride CV Non-Trade Payroll Invoice list.
+- Fix sorting by the Created By column in the Filpride Sales Invoice list.
+- Disable sorting on the invoice number column in the Filpride Debit Memo list, which failed when clicked.
+
+---
+
+## [v5.7.3] - 2026-12-10
+
+### Changed
+- Update the ASP.NET Core, Entity Framework Core, and related Microsoft packages from 10.0.13 to 10.0.16 to resolve known security vulnerabilities (GHSA-47j5-f64q-w7xc and GHSA-rqwp-67g9-2w53) that were failing the build.
+
+---
+
+## [v5.7.2] - 2026-12-09
+
+### Added
+- Add a DCP Date column before the DCR Date column in the Filpride CV Disbursement Report Excel export.
+
+---
+
+## [v5.7.1] - 2026-12-09
+
+### Added
+- Add supplier address, supplier TIN, category, and supplier ID columns from the linked check voucher to the Filpride Journal Voucher Excel export.
+
+### Changed
+- Remove the net assets less total liabilities and equity check against NIBIT from the Filpride Level Account Excel export.
+
+### Fixed
+- Calculate freight in the Filpride Liquidation Report Excel export (TOPSHEET and ANNEX A-3) as the quantity received times the delivery receipt's freight rate, instead of the delivery receipt's freight amount and quantity.
+- Determine vatable and VAT amounts in the Filpride Sales Invoice Excel export from the customer order slip's VAT type when the invoice has one, falling back to the customer's VAT type.
+
+---
+
 ## [v5.7.0] - 2026-12-03
 
 ### Changed
