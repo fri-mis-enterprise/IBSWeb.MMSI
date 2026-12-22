@@ -8,9 +8,11 @@ using IBS.Services.MSAP.AccessControl;
 using IBS.Services.MSAP.Attributes;
 using IBS.Utility.MSAP.Constants;
 using IBS.Utility.MSAP.Helpers;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using OfficeOpenXml;
 using OfficeOpenXml.Style;
+using ApplicationUser = IBS.Models.ApplicationUser;
 
 namespace IBSWeb.Areas.MSAP.Controllers
 {
@@ -87,6 +89,9 @@ namespace IBSWeb.Areas.MSAP.Controllers
                     model.PrincipalId = existingDraft.PrincipalId;
                     model.Terms = existingDraft.Terms;
                     model.Remarks = existingDraft.Remarks;
+                    model.IsVatable = existingDraft.IsVatable;
+                    model.IsVatInclusive = existingDraft.IsVatInclusive;
+                    model.PrintWht = existingDraft.PrintWht;
                     model.PrintDiscount = existingDraft.PrintDiscount;
                     model.AgencyIncentiveRepresentativeId = existingDraft.AgencyIncentiveRepresentativeId;
                     model.AgentCommissionRepresentativeId = existingDraft.AgentCommissionRepresentativeId;
@@ -117,7 +122,7 @@ namespace IBSWeb.Areas.MSAP.Controllers
         [HttpPost]
         [ValidateAntiForgeryToken]
         [RequireAccess(ProcedureEnum.CreateBilling, "Access denied. You don't have permission to create Billings.")]
-        public async Task<IActionResult> Create([Bind("CustomerId,PrincipalId,BilledTo,MsapBillingNumber,SuggestedBirNumber,Date,CustomerOrderSlipId,SeparateBaf,BafBillingNumber,IsUndocumented,CosDiscountPercent,SkipCosDiscount,DiscountOnTariff,DiscountOnBaf,SbmaEnabled,Terms,Remarks,AgencyIncentiveRepresentativeId,AgentCommissionRepresentativeId,TicketBasisOverrides")] Billing model, CancellationToken cancellationToken)
+        public async Task<IActionResult> Create([Bind("CustomerId,PrincipalId,BilledTo,MsapBillingNumber,SuggestedBirNumber,Date,CustomerOrderSlipId,SeparateBaf,BafBillingNumber,IsUndocumented,HasTaxSettingsInput,IsVatable,IsVatInclusive,PrintWht,PrintDiscount,CosDiscountPercent,SkipCosDiscount,DiscountOnTariff,DiscountOnBaf,SbmaEnabled,Terms,Remarks,AgencyIncentiveRepresentativeId,AgentCommissionRepresentativeId,TicketBasisOverrides")] Billing model, CancellationToken cancellationToken)
         {
             try
             {
@@ -149,7 +154,7 @@ namespace IBSWeb.Areas.MSAP.Controllers
         [ValidateAntiForgeryToken]
         [RequireAccess(ProcedureEnum.CreateBilling)]
         public async Task<IActionResult> PreviewPreparation(
-            [Bind("CustomerId,CustomerOrderSlipId,PrincipalId,BilledTo,MsapBillingNumber,Date,SeparateBaf,BafBillingNumber,IsUndocumented,CosDiscountPercent,SkipCosDiscount,DiscountOnTariff,DiscountOnBaf,SbmaEnabled,Terms,Remarks,AgencyIncentiveRepresentativeId,AgentCommissionRepresentativeId,TicketBasisOverrides")] Billing model,
+            [Bind("CustomerId,CustomerOrderSlipId,PrincipalId,BilledTo,MsapBillingNumber,Date,SeparateBaf,BafBillingNumber,IsUndocumented,HasTaxSettingsInput,IsVatable,IsVatInclusive,PrintWht,PrintDiscount,CosDiscountPercent,SkipCosDiscount,DiscountOnTariff,DiscountOnBaf,SbmaEnabled,Terms,Remarks,AgencyIncentiveRepresentativeId,AgentCommissionRepresentativeId,TicketBasisOverrides")] Billing model,
             CancellationToken cancellationToken)
         {
             if (ModelState.Any(entry => (entry.Key is nameof(Billing.CosDiscountPercent) or nameof(Billing.SkipCosDiscount) or nameof(Billing.SbmaEnabled))
@@ -236,14 +241,18 @@ namespace IBSWeb.Areas.MSAP.Controllers
                 a => a.DocumentType == "Billing" && a.RecordId == id, cancellationToken);
             List<MsapFieldChange> billingChanges = [];
             string? adjustmentReason = null;
-            string? adjustmentAttachmentUrl = model.AdjustmentAttachmentUrl;
+            var isPendingAuthUpload = model.IsPendingAuthorizationUpload;
+            string? adjustmentAttachmentUrl = isPendingAuthUpload ? null : model.AdjustmentAttachmentUrl;
             var latestLog = adjustmentLogs
                 .OrderByDescending(a => a.EditedDate)
                 .ThenByDescending(a => a.Id)
                 .FirstOrDefault();
             if (latestLog != null)
             {
-                adjustmentAttachmentUrl ??= latestLog.AttachmentUrl;
+                if (!isPendingAuthUpload)
+                {
+                    adjustmentAttachmentUrl ??= latestLog.AttachmentUrl;
+                }
                 if (!string.IsNullOrWhiteSpace(latestLog.ChangesJson))
                 {
                     try
@@ -278,7 +287,7 @@ namespace IBSWeb.Areas.MSAP.Controllers
                             .ToList();
                     }
                 }
-                if (billingChanges.Count > 0 || !string.IsNullOrWhiteSpace(latestLog.AttachmentUrl))
+                if (billingChanges.Count > 0 || !string.IsNullOrWhiteSpace(latestLog.AttachmentUrl) || isPendingAuthUpload)
                 {
                     adjustmentReason = latestLog.Reason;
                 }
@@ -286,6 +295,11 @@ namespace IBSWeb.Areas.MSAP.Controllers
             ViewBag.BillingChanges = billingChanges;
             ViewBag.AdjustmentReason = adjustmentReason;
             ViewBag.AdjustmentAttachmentUrl = adjustmentAttachmentUrl;
+            ViewData["IsPendingAuthorizationUpload"] = isPendingAuthUpload;
+            ViewData["CanUploadAdjustmentAuth"] = userId != null
+                && (await accessControl.HasAccessAsync(userId, ProcedureEnum.CreateBilling)
+                    || await accessControl.HasAccessAsync(userId, ProcedureEnum.ReviewBilling)
+                    || await accessControl.HasAccessAsync(userId, ProcedureEnum.ApproveFinalBilling));
             return View(model);
         }
 
@@ -447,6 +461,66 @@ namespace IBSWeb.Areas.MSAP.Controllers
 
         [HttpPost]
         [ValidateAntiForgeryToken]
+        [RequestSizeLimit(11 * 1024 * 1024)]
+        [RequireAnyAccess(ProcedureEnum.CreateBilling, ProcedureEnum.ReviewBilling, ProcedureEnum.ApproveFinalBilling)]
+        public async Task<IActionResult> UploadAdjustmentAuthorization(int id, IFormFile? authorizationFile, CancellationToken cancellationToken)
+        {
+            var userId = User.FindFirstValue(ClaimTypes.NameIdentifier)!;
+            var username = User.Identity?.Name ?? "System";
+            var result = await billingService.UploadAdjustmentAuthorizationAsync(id, authorizationFile, username, userId, cancellationToken);
+            TempData[result.IsSuccess ? "success" : "error"] = result.Message;
+            return RedirectToAction(nameof(Review), new { id });
+        }
+
+        [HttpGet]
+        [RequireAnyAccess(ProcedureEnum.CreateBilling, ProcedureEnum.ReviewBilling, ProcedureEnum.ApproveFinalBilling, ProcedureEnum.ReverseBilling)]
+        public async Task<IActionResult> AuthorizationForm(
+            int id,
+            [FromServices] UserManager<ApplicationUser> userManager,
+            CancellationToken cancellationToken,
+            string? mode = null)
+        {
+            var preparedBy = await ResolvePreparedByNameAsync(userManager);
+            var result = await billingService.BuildAdjustmentAuthorizationFormAsync(id, null, preparedBy, mode, cancellationToken);
+            if (!result.IsSuccess || result.Data == null)
+            {
+                return result.Status == ServiceResultStatus.NotFound ? NotFound() : BadRequest(result.Message);
+            }
+
+            return View("AuthorizationForm", result.Data);
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        [RequireAccess(ProcedureEnum.CreateBilling)]
+        public async Task<IActionResult> AuthorizationForm(
+            BillingAdjustViewModel model,
+            [FromServices] UserManager<ApplicationUser> userManager,
+            CancellationToken cancellationToken)
+        {
+            var preparedBy = await ResolvePreparedByNameAsync(userManager);
+            var result = await billingService.BuildAdjustmentAuthorizationFormAsync(model.MsapBillingId, model, preparedBy, "adjust", cancellationToken);
+            if (!result.IsSuccess || result.Data == null)
+            {
+                return result.Status == ServiceResultStatus.NotFound ? NotFound() : BadRequest(result.Message);
+            }
+
+            return View("AuthorizationForm", result.Data);
+        }
+
+        private async Task<string> ResolvePreparedByNameAsync(UserManager<ApplicationUser> userManager)
+        {
+            var currentUser = await userManager.GetUserAsync(User);
+            if (!string.IsNullOrWhiteSpace(currentUser?.Name))
+            {
+                return currentUser.Name.Trim();
+            }
+
+            return User.Identity?.Name ?? "System";
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
         [RequireAccess(ProcedureEnum.ApproveFinalBilling)]
         [ActionName("Review")]
         public async Task<IActionResult> ReviewConfirmed(int id, int reviewedRevision, CancellationToken cancellationToken)
@@ -476,6 +550,11 @@ namespace IBSWeb.Areas.MSAP.Controllers
             if (billing == null)
             {
                 return NotFound();
+            }
+
+            if (billing.IsPendingAuthorizationUpload)
+            {
+                return NotFound("No authorization document is attached to this billing.");
             }
 
             var objectName = billing.AdjustmentAttachmentUrl;
@@ -696,9 +775,12 @@ namespace IBSWeb.Areas.MSAP.Controllers
 
                 if (printDiscount)
                 {
-                    var totalGross = billing.BasicBillingId == null
+                    var rawTotalGross = billing.BasicBillingId == null
                         ? (billing.PaidDispatchTickets?.Sum(t => t.DispatchBillingAmount + (billing.BafBilling == null ? t.BAFBillingAmount : 0)) ?? billing.Amount)
                         : (billing.PaidDispatchTickets?.Sum(t => t.BAFBillingAmount) ?? billing.Amount);
+                    var totalGross = billing.PaidDispatchTickets != null && billing.IsVatable && !billing.IsVatInclusive
+                        ? Math.Round(rawTotalGross * 1.12m, 2)
+                        : rawTotalGross;
                     var totalDiscount = totalGross - billing.Amount;
                     if (totalDiscount > 0)
                     {

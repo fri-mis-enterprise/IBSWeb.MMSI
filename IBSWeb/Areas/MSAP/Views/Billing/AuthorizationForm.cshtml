@@ -1,0 +1,375 @@
+@model BillingAdjustmentAuthorizationFormViewModel
+@{
+    var docTitle = Model.IsReopenMode
+        ? "BILLING REOPENING AUTHORIZATION FORM"
+        : "BILLING ADJUSTMENT AUTHORIZATION FORM";
+    ViewData["Title"] = $"{(Model.IsReopenMode ? "Reopening" : "Adjustment")} Authorization — {Model.MsapBillingNumber}";
+    ViewData["IsFullWidth"] = true;
+    var hasSeparateBaf = !string.IsNullOrWhiteSpace(Model.BafBillingNumber);
+    var hasBillToDiff = !string.Equals(Model.BillToName, Model.CustomerName, StringComparison.OrdinalIgnoreCase);
+}
+
+<link rel="stylesheet" href="~/msap/css/workflow-ui.css" asp-append-version="true" />
+<link rel="stylesheet" href="~/msap/css/billing-preview.css" asp-append-version="true" />
+<link rel="stylesheet" href="~/msap/css/authorization-form.css" asp-append-version="true" />
+
+<div class="modern-layout billing-preview">
+    <div class="billing-preview-layout billing-preview-layout--standalone">
+        <main class="modern-container billing-preview-content">
+            <div class="flex-stack no-print">
+                <div>
+                    <nav aria-label="Breadcrumb">
+                        <ol class="ui-breadcrumb">
+                            <li>MSAP</li>
+                            <li><a asp-action="Index">Billing</a></li>
+                            <li><a asp-action="Review" asp-route-id="@Model.MsapBillingId">@Model.MsapBillingNumber</a></li>
+                            <li aria-current="page">Authorization Form</li>
+                        </ol>
+                    </nav>
+                    <h1 class="modern-headline-lg" data-page-header>@(Model.IsReopenMode ? "Billing Reopening Authorization Form" : "Billing Adjustment Authorization Form")</h1>
+                </div>
+                <div class="billing-preview-navigation app-ui">
+                    <button type="button" id="closeAuthForm" class="modern-btn-secondary">Close</button>
+                </div>
+            </div>
+
+            <section class="billing-preview-toolbar app-ui no-print" aria-label="Authorization form print controls">
+                <div>
+                    <div class="ui-label">US Letter (8.5 × 11 in) · Portrait</div>
+                    <p class="ui-caption ui-muted mb-0">Print or save as PDF, obtain signature, then upload the signed copy in MSAP.</p>
+                </div>
+                <div class="billing-preview-print-actions">
+                    <button type="button" id="printAuthForm" class="modern-btn-primary">
+                        <span class="material-symbols-outlined" aria-hidden="true">print</span> Print authorization form
+                    </button>
+                </div>
+            </section>
+
+            <div class="auth-sheet-wrap">
+                <article class="auth-sheet" aria-label="@docTitle">
+                    <div class="auth-header">
+                        <div class="auth-brand">
+                            <img src="@Url.Content("~/img/mmsi-logo.png")" alt="MMSI Logo" class="auth-brand-logo" />
+                            <div>
+                                <h2 class="auth-company-name">MALAYAN MARITIME SERVICES INC.</h2>
+                                <p class="auth-company-address">
+                                    Office Address: 14th Floor Jollibee Centre, San Miguel Ave., Pasig City<br />
+                                    Phone No.: 633-4302 · 633-9472 · 634-4904<br />
+                                    Business Office: 10 JP Laurel Ave., Sasa, Davao City · Mobile: +639178202692
+                                </p>
+                            </div>
+                        </div>
+                        <div class="auth-meta-right">
+                            <div class="auth-meta-ref">REF: @Model.FormReference</div>
+                            <div>Date Prepared: @Model.GeneratedAt.ToString("dd MMM yyyy HH:mm") PHT</div>
+                            <div>
+                                <span class="auth-period-tag @(Model.IsFinalizedPeriod ? "auth-period-tag--final" : "")">@Model.PeriodStatusLabel</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="auth-doc-title">@docTitle</div>
+
+                    <section class="auth-section">
+                        <h3 class="auth-section-title">1. Billing Reference</h3>
+                        <div class="auth-table-scroll">
+                            <table class="auth-ref-table">
+                                <tbody>
+                                    <tr>
+                                        <td class="auth-ref-label">Billing No.:</td>
+                                        <td class="auth-ref-val">
+                                            <strong>@Model.MsapBillingNumber</strong>@(hasSeparateBaf ? $" (BAF: {Model.BafBillingNumber})" : "")
+                                        </td>
+                                        <td class="auth-ref-gap"></td>
+                                        <td class="auth-ref-label">Billing Date:</td>
+                                        <td class="auth-ref-val">@Model.BillingDate.ToString("dd MMM yyyy") (@Model.BillingDate.ToString("MMM yyyy"))</td>
+                                    </tr>
+                                    <tr>
+                                        <td class="auth-ref-label">Customer:</td>
+                                        <td class="auth-ref-val">@Model.CustomerName</td>
+                                        <td class="auth-ref-gap"></td>
+                                        <td class="auth-ref-label">COS No.:</td>
+                                        <td class="auth-ref-val">@(string.IsNullOrWhiteSpace(Model.COSNumber) ? "—" : Model.COSNumber)</td>
+                                    </tr>
+                                    @if (hasBillToDiff)
+                                    {
+                                        <tr>
+                                            <td class="auth-ref-label">Billed To:</td>
+                                            <td class="auth-ref-val" colspan="4">@Model.BillToName</td>
+                                        </tr>
+                                    }
+                                    <tr>
+                                        <td class="auth-ref-label">Vessel / Voy:</td>
+                                        <td class="auth-ref-val">@Model.VesselName@(string.IsNullOrWhiteSpace(Model.VoyageNumber) ? "" : $" · Voy {Model.VoyageNumber}")</td>
+                                        <td class="auth-ref-gap"></td>
+                                        <td class="auth-ref-label">Port / Terminal:</td>
+                                        <td class="auth-ref-val">@Model.PortName / @Model.TerminalName</td>
+                                    </tr>
+                                    <tr>
+                                        <td class="auth-ref-label">Revision:</td>
+                                        <td class="auth-ref-val @(Model.CurrentRevision != Model.ProposedRevision ? "auth-inline-amber" : "")">@(Model.CurrentRevision == Model.ProposedRevision ? $"Rev {Model.CurrentRevision}" : $"Rev {Model.CurrentRevision} → Rev {Model.ProposedRevision}")</td>
+                                        <td class="auth-ref-gap"></td>
+                                        <td class="auth-ref-label">Request Type:</td>
+                                        <td class="auth-ref-val">@(Model.IsReopenMode ? "Reopen Approved Billing" : "Rate, Basis & Discount Adjustment")</td>
+                                    </tr>
+                                    @if (!string.IsNullOrWhiteSpace(Model.TriggerLabel))
+                                    {
+                                        <tr>
+                                            <td class="auth-ref-label">Context:</td>
+                                            <td class="auth-ref-val" colspan="4">
+                                                @Model.TriggerLabel@(string.IsNullOrWhiteSpace(Model.TriggerRemarks) ? "" : $" — {Model.TriggerRemarks}")
+                                            </td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    </section>
+
+                    @if (Model.HasProposedChanges)
+                    {
+                        <section class="auth-section">
+                            <h3 class="auth-section-title">
+                                <span>2. Summary of Proposed Changes</span>
+                                <span class="auth-section-badge">@Model.Changes.Count notable change@(Model.Changes.Count == 1 ? "" : "s")</span>
+                            </h3>
+                            <div class="auth-table-scroll">
+                                <table class="auth-grid-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Field / Item</th>
+                                            <th class="num" style="width: 22%;">Current (Before)</th>
+                                            <th class="num" style="width: 22%;">Proposed (After)</th>
+                                            <th class="num" style="width: 18%;">Variance</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach (var change in Model.Changes)
+                                        {
+                                            <tr class="@(change.IsTotal ? "auth-row-total-amber" : "auth-row-highlight")">
+                                                <td><strong>@change.Label</strong></td>
+                                                <td class="num auth-prev-val">
+                                                    @if (change.IsTotal && !string.IsNullOrWhiteSpace(change.Before))
+                                                    {
+                                                        <del>@change.Before</del>
+                                                    }
+                                                    else
+                                                    {
+                                                        @change.Before
+                                                    }
+                                                </td>
+                                                <td class="num"><strong>@change.After</strong></td>
+                                                <td class="num">
+                                                    @if (!string.IsNullOrWhiteSpace(change.Delta))
+                                                    {
+                                                        <span class="auth-delta-pill">@change.Delta</span>
+                                                    }
+                                                    else
+                                                    {
+                                                        <span class="auth-prev-val">—</span>
+                                                    }
+                                                </td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        </section>
+                    }
+
+                    <section class="auth-section">
+                        <h3 class="auth-section-title">@(Model.HasProposedChanges ? "3" : "2"). Ticket Breakdown &amp; Financial Impact</h3>
+                        <div class="auth-table-scroll">
+                            <table class="auth-grid-table">
+                                <thead>
+                                    <tr>
+                                        <th style="width: 15%;">Ticket #</th>
+                                        <th>Tugboat / Service</th>
+                                        <th class="num" style="width: 8%;">Hrs</th>
+                                        <th class="num" style="width: 17%;">Basic Rate</th>
+                                        <th class="num" style="width: 17%;">BAF Rate</th>
+                                        <th class="num" style="width: 16%;">@(Model.HasProposedChanges ? "Proposed Net" : "Net Amount")</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var ticket in Model.Tickets)
+                                    {
+                                        var basicChanged = ticket.CurrentBasicRate != ticket.ProposedBasicRate || !string.Equals(ticket.CurrentBasicBasis, ticket.ProposedBasicBasis, StringComparison.Ordinal);
+                                        var bafChanged = ticket.CurrentBafRate != ticket.ProposedBafRate || !string.Equals(ticket.CurrentBafBasis, ticket.ProposedBafBasis, StringComparison.Ordinal);
+                                        var netChanged = ticket.CurrentNet != ticket.ProposedNet;
+                                        <tr class="@(ticket.IsChanged ? "auth-row-highlight" : "")">
+                                            <td>
+                                                <strong>@ticket.DispatchNumber</strong>
+                                                @if (ticket.IsSubcon)
+                                                {
+                                                    <span class="auth-badge-subcon">Subcon</span>
+                                                }
+                                            </td>
+                                            <td>
+                                                @ticket.TugboatName
+                                                <span class="auth-sub-text">@ticket.ServiceName</span>
+                                            </td>
+                                            <td class="num">@ticket.TotalHours.ToString("N2")</td>
+                                            <td class="num @(basicChanged ? "auth-cell-changed" : "")">
+                                                @if (basicChanged)
+                                                {
+                                                    <strong>₱@ticket.ProposedBasicRate.ToString("N2")</strong>
+                                                }
+                                                else
+                                                {
+                                                    @:₱@ticket.ProposedBasicRate.ToString("N2")
+                                                }
+                                                <span class="auth-sub-text">@ticket.ProposedBasicBasis@(basicChanged ? $" (was ₱{ticket.CurrentBasicRate:N2} · {ticket.CurrentBasicBasis})" : "")</span>
+                                            </td>
+                                            <td class="num @(bafChanged ? "auth-cell-changed" : "")">
+                                                @if (bafChanged)
+                                                {
+                                                    <strong>₱@ticket.ProposedBafRate.ToString("N2")</strong>
+                                                }
+                                                else
+                                                {
+                                                    @:₱@ticket.ProposedBafRate.ToString("N2")
+                                                }
+                                                <span class="auth-sub-text">@ticket.ProposedBafBasis@(bafChanged ? $" (was ₱{ticket.CurrentBafRate:N2} · {ticket.CurrentBafBasis})" : "")</span>
+                                            </td>
+                                            <td class="num @(netChanged ? "auth-cell-changed" : "")">
+                                                <strong>₱@ticket.ProposedNet.ToString("N2")</strong>
+                                                @if (netChanged)
+                                                {
+                                                    <span class="auth-sub-text">was ₱@ticket.CurrentNet.ToString("N2")</span>
+                                                }
+                                            </td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+
+                        @if (Model.SubconMarginWarnings.Count > 0)
+                        {
+                            <div class="auth-warning-box">
+                                <strong>Subcon Margin Alert:</strong> @string.Join("; ", Model.SubconMarginWarnings)
+                            </div>
+                        }
+
+                        @{
+                            var basicDiff = Model.ProposedBasicGross - Model.CurrentBasicGross;
+                            var bafDiff = Model.ProposedBafGross - Model.CurrentBafGross;
+                            var discountDiff = Model.ProposedDiscount - Model.CurrentDiscount;
+                            var netDiff = Model.NetVariance;
+                            var netPct = Model.NetVariancePercent.HasValue && netDiff != 0m
+                                ? $" · {(Model.NetVariancePercent.Value > 0m ? "+" : "")}{Model.NetVariancePercent.Value:N2}%"
+                                : string.Empty;
+                        }
+                        <div class="auth-summary-strip @(Model.SubconMarginWarnings.Count > 0 ? "auth-summary-strip--spaced" : "")">
+                            <div class="auth-summary-cell @(Model.HasProposedChanges && basicDiff != 0m ? "auth-summary-cell--changed" : "")">
+                                <span class="auth-summary-label">Basic Gross</span>
+                                <span class="auth-summary-value">₱@Model.ProposedBasicGross.ToString("N2")</span>
+                                @if (Model.HasProposedChanges && basicDiff != 0m)
+                                {
+                                    <span class="auth-summary-delta">was ₱@Model.CurrentBasicGross.ToString("N2") (@(basicDiff > 0m ? "+" : "")₱@basicDiff.ToString("N2"))</span>
+                                }
+                            </div>
+                            <div class="auth-summary-cell @(Model.HasProposedChanges && bafDiff != 0m ? "auth-summary-cell--changed" : "")">
+                                <span class="auth-summary-label">BAF Gross</span>
+                                <span class="auth-summary-value">₱@Model.ProposedBafGross.ToString("N2")</span>
+                                @if (Model.HasProposedChanges && bafDiff != 0m)
+                                {
+                                    <span class="auth-summary-delta">was ₱@Model.CurrentBafGross.ToString("N2") (@(bafDiff > 0m ? "+" : "")₱@bafDiff.ToString("N2"))</span>
+                                }
+                            </div>
+                            <div class="auth-summary-cell @(Model.HasProposedChanges && discountDiff != 0m ? "auth-summary-cell--changed" : "")">
+                                <span class="auth-summary-label">Less: Discount</span>
+                                <span class="auth-summary-value">(₱@Model.ProposedDiscount.ToString("N2"))</span>
+                                @if (Model.HasProposedChanges && discountDiff != 0m)
+                                {
+                                    <span class="auth-summary-delta">was ₱@Model.CurrentDiscount.ToString("N2") (@(discountDiff > 0m ? "+" : "")₱@discountDiff.ToString("N2"))</span>
+                                }
+                            </div>
+                            <div class="auth-summary-cell @(Model.HasProposedChanges && netDiff != 0m ? "auth-summary-cell--amber" : "auth-summary-cell--net")">
+                                <span class="auth-summary-label">@(Model.HasProposedChanges ? "Proposed Net Billing" : "Net Billing Amount")</span>
+                                <span class="auth-summary-value">₱@Model.ProposedNetTotal.ToString("N2")</span>
+                                @if (Model.HasProposedChanges && netDiff != 0m)
+                                {
+                                    <span class="auth-summary-delta">was ₱@Model.CurrentNetTotal.ToString("N2") (@(netDiff > 0m ? "+" : "")₱@netDiff.ToString("N2")@netPct)</span>
+                                }
+                            </div>
+                        </div>
+                    </section>
+
+                    <section class="auth-section">
+                        <h3 class="auth-section-title">@(Model.HasProposedChanges ? "4" : "3"). Justification / Reason for @(Model.IsReopenMode ? "Reopening" : "Adjustment")</h3>
+                        <div class="auth-reason-box">
+                            @if (!string.IsNullOrWhiteSpace(Model.Reason))
+                            {
+                                @Model.Reason
+                            }
+                            else
+                            {
+                                <div class="auth-blank-line"></div>
+                                <div class="auth-blank-line"></div>
+                                <div class="auth-blank-line"></div>
+                            }
+                        </div>
+
+                        <div class="auth-approver-remarks">
+                            <strong>Approver Remarks / Conditions:</strong>
+                            <div class="auth-blank-line"></div>
+                            <div class="auth-checkbox-row">
+                                <span><span class="auth-checkbox-box"></span>Approved as requested</span>
+                                <span><span class="auth-checkbox-box"></span>Approved with conditions noted above</span>
+                                <span><span class="auth-checkbox-box"></span>Disapproved</span>
+                            </div>
+                        </div>
+                    </section>
+
+                    <section class="auth-section auth-signoff-section">
+                        <h3 class="auth-section-title">@(Model.HasProposedChanges ? "5" : "4"). Authorization &amp; Sign-Off</h3>
+                        <div class="auth-signatures">
+                            <div class="auth-sig-block">
+                                <div class="auth-sig-role">Prepared By</div>
+                                <div class="auth-sig-line">@Model.PreparedBy</div>
+                                <div class="auth-sig-caption">Signature over Printed Name</div>
+                                <div class="auth-sig-date">Date: @Model.GeneratedAt.ToString("dd MMM yyyy")</div>
+                            </div>
+                            <div class="auth-sig-block">
+                                <div class="auth-sig-role">Approved By</div>
+                                <div class="auth-sig-line">&nbsp;</div>
+                                <div class="auth-sig-caption">Signature over Printed Name &amp; Title</div>
+                                <div class="auth-sig-date">Date: ___________________________</div>
+                            </div>
+                        </div>
+                    </section>
+
+                    <div class="auth-footer-note">
+                        <span>Internal audit control document — upload signed copy (.pdf, .png, or .jpg) to MSAP Billing @(Model.IsReopenMode ? "Reopen" : "Adjust").</span>
+                        <span>Ref: @Model.FormReference</span>
+                    </div>
+                </article>
+            </div>
+        </main>
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        (function () {
+            const printBtn = document.getElementById('printAuthForm');
+            const closeBtn = document.getElementById('closeAuthForm');
+            if (printBtn) {
+                printBtn.addEventListener('click', function () {
+                    window.print();
+                });
+            }
+            if (closeBtn) {
+                closeBtn.addEventListener('click', function () {
+                    if (window.opener) {
+                        window.close();
+                    } else {
+                        window.history.back();
+                    }
+                });
+            }
+        })();
+    </script>
+}

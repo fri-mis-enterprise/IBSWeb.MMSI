@@ -11,8 +11,12 @@
     bool canPrint = BillingService.CanPrint(Model);
     var isReopenedOrFinalized = Model.UnpostedDate.HasValue || Model.PeriodStatus is MsapPeriodStatus.Final or MsapPeriodStatus.Adjusted;
     var isOpenOrReopened = ViewData["IsPeriodClosed"] is not true || isReopenedOrFinalized;
+    var isPendingAuthUpload = ViewData["IsPendingAuthorizationUpload"] is true;
+    var canUploadAdjustmentAuth = ViewData["CanUploadAdjustmentAuth"] is true
+        && Model.Status is MsapConstants.BillingStatus.ForPosting or MsapConstants.BillingStatus.Reviewed;
     var canReview = ViewData["CanReviewBilling"] is true && Model.Status == MsapConstants.BillingStatus.ForPosting && blocker == null && isOpenOrReopened;
-    var canPost = ViewData["CanApproveFinalBilling"] is true && Model.Status == MsapConstants.BillingStatus.Reviewed && blocker == null && isOpenOrReopened;
+    var canShowPostButton = ViewData["CanApproveFinalBilling"] is true && Model.Status == MsapConstants.BillingStatus.Reviewed && blocker == null && isOpenOrReopened;
+    var canPost = canShowPostButton && !isPendingAuthUpload;
     var isUnapprovedClosedReviewed = Model.Status == MsapConstants.BillingStatus.Reviewed && !Model.ApprovedAt.HasValue;
     var canReject = (isOpenOrReopened && ((ViewData["CanReviewBilling"] is true && Model.Status == MsapConstants.BillingStatus.ForPosting)
             || (ViewData["CanApproveFinalBilling"] is true && Model.Status == MsapConstants.BillingStatus.Reviewed)))
@@ -58,6 +62,14 @@
                         var hasTermsOverride = !string.IsNullOrWhiteSpace(Model.Terms)
                             && !string.Equals(Model.Terms.Trim(), masterDefaultTerms, StringComparison.OrdinalIgnoreCase);
                         var hasDueDateChange = billingChanges.Any(c => c.Field == nameof(Billing.DueDate));
+                        var customerDefaultVatable = Model.Customer.VatType == MsapConstants.VatType_Vatable;
+                        var customerDefaultVatInclusive = Model.Customer.IsVatInclusive;
+                        var customerDefaultPrintWht = Model.Customer.WithHoldingTax;
+                        var customerDefaultPrintDiscount = Model.Customer.PrintDiscount;
+                        var hasVatOverride = Model.IsVatable != customerDefaultVatable;
+                        var hasVatBasisOverride = Model.IsVatable && Model.IsVatInclusive != customerDefaultVatInclusive;
+                        var hasWhtOverride = Model.PrintWht != customerDefaultPrintWht;
+                        var hasPrintDiscountOverride = Model.PrintDiscount != customerDefaultPrintDiscount;
                     }
                     @if (hasSeriesOverride)
                     {
@@ -66,6 +78,26 @@
                     @if (hasTermsOverride)
                     {
                         <span class="schedule-status-pill ui-status ui-attention" title="Payment terms differ from the customer/principal master file default">Terms overridden</span>
+                    }
+                    @if (hasVatOverride)
+                    {
+                        <span class="schedule-status-pill ui-status ui-attention" title="VAT status differs from the customer master file default">VAT overridden</span>
+                    }
+                    @if (hasVatBasisOverride)
+                    {
+                        <span class="schedule-status-pill ui-status ui-attention" title="VAT inclusive/exclusive basis differs from the customer master file default">VAT basis overridden</span>
+                    }
+                    @if (hasWhtOverride)
+                    {
+                        <span class="schedule-status-pill ui-status ui-attention" title="Withholding tax setting differs from the customer master file default">WHT overridden</span>
+                    }
+                    @if (hasPrintDiscountOverride)
+                    {
+                        <span class="schedule-status-pill ui-status ui-attention" title="Discount visibility differs from the customer master file default">Discount display overridden</span>
+                    }
+                    @if (isPendingAuthUpload && Model.Status is MsapConstants.BillingStatus.ForPosting or MsapConstants.BillingStatus.Reviewed)
+                    {
+                        <span class="schedule-status-pill ui-status ui-critical" title="Signed adjustment authorization document must be uploaded before final approval">Authorization file required</span>
                     }
                     @if (Model.PeriodStatus == MsapPeriodStatus.Adjusted)
                     {
@@ -81,6 +113,41 @@
                     <a asp-action="Preview" asp-route-id="@Model.MsapBillingId" asp-route-printCopy="@canPrint" target="_blank" class="modern-btn-primary ui-page-action">Preview statements</a>
                 </div>
             </header>
+            @if (isPendingAuthUpload && Model.Status is MsapConstants.BillingStatus.ForPosting or MsapConstants.BillingStatus.Reviewed)
+            {
+                <section class="ui-panel ui-panel--compact ui-attention billing-pending-auth-bar" role="region" aria-labelledby="pendingAuthHeading">
+                    <div class="billing-pending-auth-copy">
+                        <h2 id="pendingAuthHeading" class="ui-body mb-0"><strong>Signed authorization required</strong></h2>
+                        <p class="ui-caption ui-muted mb-0">PDF, PNG, or JPEG (max 10 MB) · Required before final approval</p>
+                    </div>
+                    <div class="billing-pending-auth-controls">
+                        <a asp-action="AuthorizationForm" asp-route-id="@Model.MsapBillingId" target="_blank" class="modern-btn-secondary" id="btnReviewPrintAuthForm">
+                            <span class="material-symbols-outlined" aria-hidden="true">print</span> Print form
+                        </a>
+                        @if (canUploadAdjustmentAuth)
+                        {
+                            <form asp-action="UploadAdjustmentAuthorization" asp-route-id="@Model.MsapBillingId" method="post" enctype="multipart/form-data" id="uploadAdjustmentAuthForm" class="billing-pending-auth-form">
+                                <input type="file" id="reviewAdjustmentAuthFile" name="authorizationFile" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" class="visually-hidden" />
+                                <div class="billing-pending-auth-chip" id="reviewAuthFileChip" hidden>
+                                    <button type="button" class="billing-pending-auth-chip-name" id="btnReviewChangeAuthFile" title="Click to choose a different file">
+                                        <span class="material-symbols-outlined" aria-hidden="true">description</span>
+                                        <span id="reviewAuthFileName"></span>
+                                    </button>
+                                    <button type="button" class="billing-pending-auth-chip-clear" id="btnReviewClearAuthFile" aria-label="Remove selected file" title="Remove selected file">
+                                        <span class="material-symbols-outlined" aria-hidden="true">close</span>
+                                    </button>
+                                </div>
+                                <button type="button" class="modern-btn-primary" id="btnReviewSelectAuthFile">
+                                    <span class="material-symbols-outlined" aria-hidden="true">upload_file</span> Upload signed file
+                                </button>
+                                <button type="submit" class="modern-btn-primary" id="btnReviewSubmitAuthFile" hidden>
+                                    <span class="material-symbols-outlined" aria-hidden="true">cloud_upload</span> Upload
+                                </button>
+                            </form>
+                        }
+                    </div>
+                </section>
+            }
             @if (Model.RejectedAt.HasValue && Model.Status == MsapConstants.BillingStatus.ForPosting)
             {
                 <div class="ui-panel ui-critical" role="alert">
@@ -360,7 +427,18 @@
                         <p class="ui-body billing-remarks-text">@Model.Remarks</p>
                     </div>
                 }
-                <p class="ui-caption ui-muted billing-meta-flags">@(Model.IsVatable ? "VAT" : "Non-VAT") · @(Model.IsVatInclusive ? "VAT inclusive" : "VAT exclusive") · @(Model.PrintWht ? "Print withholding" : "No printed withholding") · @(Model.PrintDiscount ? "Print discount" : "Confidential discount")</p>
+                <p class="ui-caption ui-muted billing-meta-flags">
+                    <span class="@(hasVatOverride ? "schedule-review-attention" : "")">@(Model.IsVatable ? "VAT" : "Non-VAT")@(hasVatOverride ? " (Overridden)" : "")</span>
+                    @if (Model.IsVatable)
+                    {
+                        <span> · </span>
+                        <span class="@(hasVatBasisOverride ? "schedule-review-attention" : "")">@(Model.IsVatInclusive ? "VAT inclusive" : "VAT exclusive")@(hasVatBasisOverride ? " (Overridden)" : "")</span>
+                    }
+                    <span> · </span>
+                    <span class="@(hasWhtOverride ? "schedule-review-attention" : "")">@(Model.PrintWht ? "Print withholding" : "No printed withholding")@(hasWhtOverride ? " (Overridden)" : "")</span>
+                    <span> · </span>
+                    <span class="@(hasPrintDiscountOverride ? "schedule-review-attention" : "")">@(Model.PrintDiscount ? "Print discount" : "Confidential discount")@(hasPrintDiscountOverride ? " (Overridden)" : "")</span>
+                </p>
             </section>
             <section class="modern-card ui-card billing-charges-card" aria-labelledby="reviewChargesHeading">
                 <div class="billing-charges-header">
@@ -614,6 +692,10 @@
                         <div class="billing-total-item is-primary @(amountChange != null ? "schedule-review-attention" : "")">
                             <div class="billing-total-label">
                                 <span class="ui-body"><strong>Statement total</strong></span>
+                                @if (Model.IsVatable && !Model.IsVatInclusive)
+                                {
+                                    <small class="ui-caption ui-muted">Includes 12% VAT on VAT-exclusive rates</small>
+                                }
                                 @if (amountChange != null)
                                 {
                                     <small class="ui-caption">Revised from <strong>@amountChange.Before</strong></small>
@@ -803,6 +885,12 @@
                                     </button>
                                 </form>
                             }
+                            else if (canShowPostButton && isPendingAuthUpload)
+                            {
+                                <button class="modern-btn-primary ui-page-action" type="button" disabled aria-disabled="true" title="Upload the signed adjustment authorization document above to unlock final approval">
+                                    <span class="material-symbols-outlined" aria-hidden="true">check_circle</span> Approve final bill @Model.MsapBillingNumber
+                                </button>
+                            }
                             else
                             {
                                 <span class="@(blocker != null || (ViewData["IsPeriodClosed"] is true && !isReopenedOrFinalized) ? "ui-notice ui-critical" : "ui-caption ui-muted")">@(blocker ?? (ViewData["IsPeriodClosed"] is true && !isReopenedOrFinalized ? "This accounting period is closed." : "Waiting for an authorized final-bill approver."))</span>
@@ -812,15 +900,24 @@
                 }
                 else if (canReverse)
                 {
+                    var isFinalizedReopen = Model.PeriodStatus is MsapPeriodStatus.Final or MsapPeriodStatus.Adjusted;
                     <div class="d-flex justify-content-between align-items-center w-100 flex-wrap gap-2">
                         <p class="ui-caption ui-muted mb-0">This billing is approved for collection.</p>
-                        <button type="button" class="modern-btn-secondary" id="btnReopenBilling"
-                            data-action="@Url.Action("ReopenForRevision", "Billing")"
-                            data-id="@Model.MsapBillingId"
-                            data-billing-number="@Model.MsapBillingNumber"
-                            data-finalized="@(Model.PeriodStatus is MsapPeriodStatus.Final or MsapPeriodStatus.Adjusted ? "true" : "false")">
-                            <span class="material-symbols-outlined" aria-hidden="true">history</span> Reopen for revision
-                        </button>
+                        <div class="d-flex align-items-center gap-2 flex-wrap">
+                            @if (isFinalizedReopen)
+                            {
+                                <a asp-action="AuthorizationForm" asp-route-id="@Model.MsapBillingId" asp-route-mode="reopen" target="_blank" class="modern-btn-secondary">
+                                    <span class="material-symbols-outlined" aria-hidden="true">print</span> Print authorization form
+                                </a>
+                            }
+                            <button type="button" class="modern-btn-secondary" id="btnReopenBilling"
+                                data-action="@Url.Action("ReopenForRevision", "Billing")"
+                                data-id="@Model.MsapBillingId"
+                                data-billing-number="@Model.MsapBillingNumber"
+                                data-finalized="@(isFinalizedReopen ? "true" : "false")">
+                                <span class="material-symbols-outlined" aria-hidden="true">history</span> Reopen for revision
+                            </button>
+                        </div>
                     </div>
                 }
                 else
@@ -936,6 +1033,72 @@
                 button.disabled = false;
             }
         });
+
+        (function () {
+            const authForm = document.getElementById('uploadAdjustmentAuthForm');
+            if (!authForm) return;
+
+            const fileInput = document.getElementById('reviewAdjustmentAuthFile');
+            const selectBtn = document.getElementById('btnReviewSelectAuthFile');
+            const submitBtn = document.getElementById('btnReviewSubmitAuthFile');
+            const printBtn = document.getElementById('btnReviewPrintAuthForm');
+            const chip = document.getElementById('reviewAuthFileChip');
+            const fileNameEl = document.getElementById('reviewAuthFileName');
+            const changeBtn = document.getElementById('btnReviewChangeAuthFile');
+            const clearBtn = document.getElementById('btnReviewClearAuthFile');
+
+            const isValidAuthFile = (file) => {
+                const ext = file.name.slice(file.name.lastIndexOf('.')).toLowerCase();
+                return ['.pdf', '.png', '.jpg', '.jpeg'].includes(ext) && file.size <= 10 * 1024 * 1024;
+            };
+
+            const syncFileState = () => {
+                const file = fileInput && fileInput.files ? fileInput.files[0] : null;
+                if (file) {
+                    if (!isValidAuthFile(file)) {
+                        fileInput.value = '';
+                        ModernAlert.warning('Authorization document must be a PDF, PNG, or JPEG file of up to 10 MB.', 'Invalid file');
+                        syncFileState();
+                        return;
+                    }
+                    const sizeMb = (file.size / (1024 * 1024)).toFixed(2);
+                    if (fileNameEl) fileNameEl.textContent = `${file.name} (${sizeMb} MB)`;
+                    if (chip) chip.hidden = false;
+                    if (submitBtn) submitBtn.hidden = false;
+                    if (selectBtn) selectBtn.hidden = true;
+                    if (printBtn) printBtn.hidden = true;
+                } else {
+                    if (fileNameEl) fileNameEl.textContent = '';
+                    if (chip) chip.hidden = true;
+                    if (submitBtn) submitBtn.hidden = true;
+                    if (selectBtn) selectBtn.hidden = false;
+                    if (printBtn) printBtn.hidden = false;
+                }
+            };
+
+            selectBtn?.addEventListener('click', () => fileInput?.click());
+            changeBtn?.addEventListener('click', () => fileInput?.click());
+            clearBtn?.addEventListener('click', () => {
+                if (fileInput) fileInput.value = '';
+                syncFileState();
+            });
+            fileInput?.addEventListener('change', syncFileState);
+
+            authForm.addEventListener('submit', function (event) {
+                const file = fileInput && fileInput.files ? fileInput.files[0] : null;
+                if (!file) {
+                    event.preventDefault();
+                    ModernAlert.warning('Please choose a signed authorization document (.pdf, .png, .jpg, or .jpeg).', 'File required');
+                    return;
+                }
+                if (!isValidAuthFile(file)) {
+                    event.preventDefault();
+                    ModernAlert.warning('Authorization document must be a PDF, PNG, or JPEG file of up to 10 MB.', 'Invalid file');
+                    return;
+                }
+                ModernAlert.showLoading('Uploading signed authorization document...');
+            });
+        })();
 
         $('#postReviewedBilling').on('submit', async function (event) {
             event.preventDefault();
